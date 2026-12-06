@@ -1,14 +1,10 @@
 import { FinanceWorkspaceView } from "./FinanceWorkspaceView";
-import { useFinanceWorkspace } from "../hooks/useFinanceWorkspace";
-import type { PublicModel } from "../lib/types";
+import {
+  useFinanceWorkspace,
+  type WorkspaceControllerOptions,
+} from "../hooks/useFinanceWorkspace";
 
-export function FinanceWorkspace({
-  model,
-  offline,
-}: {
-  model: PublicModel;
-  offline: boolean;
-}) {
-  const controller = useFinanceWorkspace(model, offline);
+export function FinanceWorkspace(options: WorkspaceControllerOptions) {
+  const controller = useFinanceWorkspace(options);
   return <FinanceWorkspaceView controller={controller} />;
 }

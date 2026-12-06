@@ -21,11 +21,11 @@ The client is at http://127.0.0.1:5901; start the API separately. For both servi
 
 See the [app overview](docs/architecture.md#1-scope-users-and-repository-boundary) and [canonical architecture](docs/architecture.md). The architecture guide is included in this repository. No cross-app backend integration is added by this organization change.
 
-WealthTrack is a local React + TypeScript workspace for reviewing synthetic household finance records. The frontend owns presentation, accessible filters, charts, local theme preference, and CSV import/export interactions; the API owns validation and persistence. After a lost connection the import view says whether the file was confirmed, already recorded, or still needs correction: the browser keeps one in-memory import key per confirmed file and retries with it, so a retry never adds rows twice. The key is never stored in the browser. Messages for the new states come from `public/wealthtrack-model.json`, which the API also reads, so the frontend and API changes ship together.
+WealthTrack is a local React + TypeScript workspace for reviewing synthetic household finance records. The frontend owns presentation, accessible sign-in/household display, filters, charts, local theme preference, and CSV import/export interactions; the API owns authentication, household/role authorization, validation, and persistence. Bearer tokens and `Idempotency-Key` values are held in memory only (`localStorage` stores only theme preference) and are cleared on 401 or discarded on sign-out. After a lost connection the import view says whether the file was confirmed, already recorded, or still needs correction: the browser keeps one in-memory import key per confirmed file and retries with it, so a retry never adds rows twice. Messages for all UI and error states come from `public/wealthtrack-model.json`, which the API also reads, so the frontend and API changes ship together.
 
 ## Run
 
-Use Node.js 22.13 or newer. Start the API first; setup and database configuration are in the [backend README](https://github.com/gopichand-retail-apps/wealthtrack-backend/blob/main/README.md).
+Use Node.js 24.15.0 or newer. Start the API first with `WEALTHTRACK_DEMO_PASSPHRASE` configured; setup and database configuration are in the [backend README](https://github.com/gopichand-retail-apps/wealthtrack-backend/blob/main/README.md). If no demo profiles are configured on the API (`GET /api/v1/profiles` returns `[]`), the sign-in screen shows setup instructions.
 
 ```sh
 npm ci
@@ -43,8 +43,8 @@ npm run typecheck
 npm run test:unit
 npm run test:cov
 npm audit
-npm run test:e2e
-VITE_IS_MOCK=false npm run test:e2e
+WEALTHTRACK_DEMO_PASSPHRASE=replace-with-local-demo-passphrase npm run test:e2e
+VITE_IS_MOCK=false WEALTHTRACK_DEMO_PASSPHRASE=replace-with-local-demo-passphrase npm run test:e2e
 ```
 
 The coverage command enforces at least 90% statements, branches, functions, and
@@ -61,7 +61,7 @@ choose other free test ports. Install the browser once with
 
 ## Architecture and limits
 
-See the canonical [architecture](docs/architecture.md), [security boundary](docs/architecture.md#8-security-privacy-and-egress), and [quality status](docs/architecture.md#13-dated-verification-and-limitations). The UI uses a typed API client with Zod response validation and abortable data requests. It does not connect to banks, provide financial advice, authenticate users, or enforce household ownership. Use synthetic data only; the local-only app is not suitable for external exposure.
+See the canonical [architecture](docs/architecture.md), [security boundary](docs/architecture.md#8-security-privacy-and-egress), and [quality status](docs/architecture.md#13-dated-verification-and-limitations). The UI uses a typed API client with Zod response validation, abortable data requests, and in-memory bearer session tokens scoped to the signed-in household (`owner`, `planner`, or read-only `viewer`). Wait/reload clears the token and returns to sign-in. On `401` expiry during work, active filters and prepared import preview state remain in memory for re-authentication (an `accountId` filter resets if signing into a different household); clicking Sign out revokes the token and discards pending import keys and filters. It does not connect to banks or provide financial advice; use synthetic data only, as the local-only app is not suitable for external exposure.
 
 API failures are mapped from stable error codes to the public model's localized messages; backend-provided message text is not rendered.
 
@@ -75,4 +75,4 @@ Production Vite assets do not contain the development proxy; requests use the co
 
 The configuration adds noindex, frame/content-type/referrer/permission protections and no-store for the active UI model. Headers and noindex do not provide access control. Keep preview deployment protection enabled and use synthetic data. Hosted routing, cookies, headers, and user workflows have **not** been verified; no deployment is performed.
 
-Known release gaps: No sign-in, household ownership, or bank integration. Use synthetic CSVs only; formatting, bundle, identity, persistence, and import isolation work remain.
+Known release gaps: No bank integration or self-service credential management. Use synthetic CSVs only; the frontend and API target loopback-only synthetic workflows rather than public deployment.

@@ -9,13 +9,18 @@ import {
   importResult,
   installApiFetch,
   jsonResponse,
+  meSubject,
   model,
+  profiles,
+  sessionResult,
   summary,
   transactions,
 } from "../../tests/wealthtrack-fixtures";
 import {
   ApiError,
   commitImport,
+  createSession,
+  deleteSession,
   downloadTemplate,
   exportTransactions,
   getAccounts,
@@ -23,11 +28,15 @@ import {
   getBudgets,
   getGoals,
   getHealth,
+  getMe,
+  getProfiles,
   getSummary,
   getTransactions,
   loadModel,
   previewImport,
 } from "./api";
+
+const token = sessionResult.token;
 
 describe("WealthTrack API client", () => {
   it("loads and normalizes the strict content model without caching it", async () => {
@@ -68,30 +77,57 @@ describe("WealthTrack API client", () => {
     );
   });
 
-  it("validates health and all finance read response shapes", async () => {
-    installApiFetch();
+  it("handles profile discovery, session creation, /me, and sign-out", async () => {
+    const fetchMock = installApiFetch();
+
+    await expect(getProfiles(model)).resolves.toEqual(profiles);
+    await expect(
+      createSession(model, { profileId: "a-owner", passphrase: "demo" }),
+    ).resolves.toEqual(sessionResult);
+    await expect(getMe(model, token)).resolves.toEqual(meSubject);
+    await expect(deleteSession(model, token)).resolves.toEqual({
+      signedOut: true,
+    });
+
+    expect(fetchMock.mock.calls[2]?.[1]?.headers).toMatchObject({
+      Authorization: `Bearer ${token}`,
+    });
+    expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  });
+
+  it("validates health and all authenticated finance read response shapes", async () => {
+    const fetchMock = installApiFetch();
 
     await expect(getHealth(model)).resolves.toMatchObject({ status: "ok" });
-    await expect(getSummary(model, 30)).resolves.toEqual(summary);
-    await expect(getAccounts(model)).resolves.toEqual(accounts);
-    await expect(getTransactions(model, { days: 30 })).resolves.toEqual(
+    await expect(getSummary(model, token, 30)).resolves.toEqual(summary);
+    await expect(getAccounts(model, token)).resolves.toEqual(accounts);
+    await expect(getTransactions(model, token, { days: 30 })).resolves.toEqual(
       transactions,
     );
-    await expect(getBudgets(model)).resolves.toEqual(budgets);
-    await expect(getGoals(model)).resolves.toEqual(goals);
-    await expect(getBills(model)).resolves.toEqual(bills);
+    await expect(getBudgets(model, token)).resolves.toEqual(budgets);
+    await expect(getGoals(model, token)).resolves.toEqual(goals);
+    await expect(getBills(model, token)).resolves.toEqual(bills);
+    expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({
+      Authorization: `Bearer ${token}`,
+    });
   });
 
   it("encodes transaction filters and caps exports at the requested page size", async () => {
     const fetchMock = installApiFetch();
-    await getTransactions(model, {
+    await getTransactions(model, token, {
       days: 30,
       category: "groceries & dining",
       accountId: "checking",
       search: "milk & eggs",
       limit: 500,
     });
-    await exportTransactions(model, { days: 90, category: "groceries" });
+    await exportTransactions(model, token, {
+      days: 90,
+      category: "groceries",
+    });
 
     const transactionUrl = new URL(String(fetchMock.mock.calls[0]?.[0]));
     expect(transactionUrl.searchParams.get("category")).toBe(
@@ -103,22 +139,26 @@ describe("WealthTrack API client", () => {
     ).toBe("500");
   });
 
-  it("downloads CSV templates and sends preview/commit requests with idempotency", async () => {
+  it("downloads CSV templates and sends preview/commit requests with auth and idempotency", async () => {
     const fetchMock = installApiFetch();
-    await expect(downloadTemplate(model)).resolves.toBeInstanceOf(Response);
-    await expect(previewImport(model, "header,row")).resolves.toEqual(
+    await expect(downloadTemplate(model, token)).resolves.toBeInstanceOf(
+      Response,
+    );
+    await expect(previewImport(model, token, "header,row")).resolves.toEqual(
       importPreview,
     );
     await expect(
-      commitImport(model, "header,row", "import-123"),
+      commitImport(model, token, "header,row", "import-123"),
     ).resolves.toEqual(importResult);
 
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
       method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
       body: JSON.stringify({ csvText: "header,row" }),
     });
     const commitRequest = fetchMock.mock.calls[2]?.[1];
     expect(commitRequest?.headers).toMatchObject({
+      Authorization: `Bearer ${token}`,
       "Idempotency-Key": "import-123",
     });
   });
@@ -138,7 +178,7 @@ describe("WealthTrack API client", () => {
         ),
     });
 
-    await expect(getSummary(model, 30)).rejects.toMatchObject({
+    await expect(getSummary(model, token, 30)).rejects.toMatchObject({
       name: "ApiError",
       status: 400,
       code: "INVALID_PERIOD",
@@ -147,7 +187,7 @@ describe("WealthTrack API client", () => {
     });
   });
 
-  it("carries server row issues and maps a reused import key to model copy", async () => {
+  it("carries server row issues and maps auth/conflict error codes to model copy", async () => {
     const rowIssues = [
       { rowNumber: 3, code: "invalidDate" },
       { rowNumber: 0, code: "aggregateAmount" },
@@ -159,7 +199,9 @@ describe("WealthTrack API client", () => {
           422,
         ),
     });
-    await expect(commitImport(model, "csv", "key-1")).rejects.toMatchObject({
+    await expect(
+      commitImport(model, token, "csv", "key-1"),
+    ).rejects.toMatchObject({
       status: 422,
       code: "INVALID_CSV",
       details: rowIssues,
@@ -169,11 +211,25 @@ describe("WealthTrack API client", () => {
       "/api/v1/imports": () =>
         jsonResponse({ error: { code: "IDEMPOTENCY_KEY_REUSED" } }, 409),
     });
-    await expect(commitImport(model, "csv", "key-1")).rejects.toMatchObject({
+    await expect(
+      commitImport(model, token, "csv", "key-1"),
+    ).rejects.toMatchObject({
       status: 409,
       code: "IDEMPOTENCY_KEY_REUSED",
       message: model.copy.errors.idempotencyKeyReused,
       details: [],
+    });
+
+    installApiFetch({
+      "/api/v1/imports": () =>
+        jsonResponse({ error: { code: "FORBIDDEN" } }, 403),
+    });
+    await expect(
+      commitImport(model, token, "csv", "key-1"),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: "FORBIDDEN",
+      message: model.copy.errors.forbidden,
     });
 
     installApiFetch({
@@ -183,9 +239,9 @@ describe("WealthTrack API client", () => {
           422,
         ),
     });
-    await expect(commitImport(model, "csv", "key-1")).rejects.toMatchObject({
-      details: [],
-    });
+    await expect(
+      commitImport(model, token, "csv", "key-1"),
+    ).rejects.toMatchObject({ details: [] });
   });
 
   it("uses safe generic errors for unknown codes and malformed response bodies", async () => {
@@ -196,7 +252,7 @@ describe("WealthTrack API client", () => {
           500,
         ),
     });
-    await expect(getSummary(model, 30)).rejects.toMatchObject({
+    await expect(getSummary(model, token, 30)).rejects.toMatchObject({
       code: "NEW_BACKEND_CODE",
       message: model.copy.errors.server,
     });
@@ -204,7 +260,7 @@ describe("WealthTrack API client", () => {
     installApiFetch({
       "/api/v1/summary": () => new Response("{", { status: 500 }),
     });
-    await expect(getSummary(model, 30)).rejects.toMatchObject({
+    await expect(getSummary(model, token, 30)).rejects.toMatchObject({
       code: "INVALID_RESPONSE",
       message: model.copy.errors.server,
     });
@@ -212,7 +268,7 @@ describe("WealthTrack API client", () => {
     installApiFetch({
       "/api/v1/summary": () => jsonResponse({ data: { missing: "fields" } }),
     });
-    await expect(getSummary(model, 30)).rejects.toBeInstanceOf(ApiError);
+    await expect(getSummary(model, token, 30)).rejects.toBeInstanceOf(ApiError);
   });
 
   it("maps transport failure to safe copy but preserves request cancellation", async () => {

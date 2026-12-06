@@ -7,6 +7,8 @@ import type {
   Goal,
   ImportPreview,
   ImportResult,
+  MeSubject,
+  ProfileSummary,
   PublicModel,
   RecurringBill,
   Transaction,
@@ -16,6 +18,45 @@ import { vi } from "vitest";
 export const envelope = structuredClone(modelEnvelope);
 export const model: PublicModel = publicModelSchema.parse(envelope);
 const fixtureNow = Date.UTC(2026, 9, 31, 12);
+
+export const profiles: ProfileSummary[] = [
+  {
+    id: "a-owner",
+    householdId: "household-a",
+    householdName: "Household A",
+    displayName: "Taylor Morgan",
+    role: "owner",
+  },
+  {
+    id: "a-viewer",
+    householdId: "household-a",
+    householdName: "Household A",
+    displayName: "Casey Patel",
+    role: "viewer",
+  },
+  {
+    id: "b-planner",
+    householdId: "household-b",
+    householdName: "Household B",
+    displayName: "Alex Chen",
+    role: "planner",
+  },
+];
+
+export const meSubject: MeSubject = {
+  profileId: "a-owner",
+  householdId: "household-a",
+  householdName: "Household A",
+  displayName: "Taylor Morgan",
+  role: "owner",
+};
+
+export const sessionResult = {
+  token: "test-bearer-token-32bytes",
+  expiresAt: "2026-10-31T20:00:00.000Z",
+  idleExpiresAt: "2026-10-31T12:30:00.000Z",
+  profile: profiles[0],
+};
 
 export const accounts: AccountSummary[] = model.seed.accounts.map(
   (account) => ({
@@ -132,13 +173,19 @@ export function pathnameOf(input: RequestInfo | URL): string {
   ).pathname;
 }
 
-export function responseForPath(path: string): Response {
+export function responseForPath(path: string, method = "GET"): Response {
   if (path === "/wealthtrack-model.json") return jsonResponse(envelope);
   if (path === "/api/v1/health") {
     return jsonResponse({
       data: { status: "ok", service: "wealthtrack-api", storage: "sqlite" },
     });
   }
+  if (path === "/api/v1/profiles") return jsonResponse({ data: profiles });
+  if (path === "/api/v1/session" && method === "DELETE")
+    return jsonResponse({ data: { signedOut: true } });
+  if (path === "/api/v1/session")
+    return jsonResponse({ data: sessionResult }, 201);
+  if (path === "/api/v1/me") return jsonResponse({ data: meSubject });
   if (path === "/api/v1/summary") return jsonResponse({ data: summary });
   if (path === "/api/v1/accounts") return jsonResponse({ data: accounts });
   if (path.startsWith("/api/v1/transactions"))
@@ -172,7 +219,8 @@ export function installApiFetch(
 ) {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const path = pathnameOf(input);
-    return overrides[path]?.(input, init) ?? responseForPath(path);
+    const method = init?.method ?? "GET";
+    return overrides[path]?.(input, init) ?? responseForPath(path, method);
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;

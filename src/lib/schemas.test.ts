@@ -41,7 +41,7 @@ describe("WealthTrack content model", () => {
     expect(contentModelSchema.safeParse(invalidAmount).success).toBe(false);
   });
 
-  it("requires a message for a reused import key", () => {
+  it("requires auth, role, and reused import key copy", () => {
     expect(contentModelSchema.safeParse(envelope).success).toBe(true);
 
     const missingMessage = structuredClone(envelope);
@@ -50,6 +50,10 @@ describe("WealthTrack content model", () => {
       "idempotencyKeyReused",
     );
     expect(contentModelSchema.safeParse(missingMessage).success).toBe(false);
+
+    const missingRoleLabel = structuredClone(envelope);
+    Reflect.deleteProperty(missingRoleLabel.messages.roleLabels, "viewer");
+    expect(contentModelSchema.safeParse(missingRoleLabel).success).toBe(false);
   });
 
   it("requires translated copy and formats integer-cent values", () => {

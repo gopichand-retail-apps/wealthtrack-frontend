@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { model } from "../../tests/wealthtrack-fixtures";
+import { meSubject, model } from "../../tests/wealthtrack-fixtures";
 import {
   FinancePageHeading,
   FinanceSidebar,
@@ -10,7 +10,7 @@ import {
 } from "./FinanceChrome";
 
 describe("WealthTrack navigation and controls", () => {
-  it("supports mobile navigation and falls back for an unrecognized icon", async () => {
+  it("supports mobile navigation, renders /me subject, and falls back for unknown icons", async () => {
     const user = userEvent.setup();
     const onNavigate = vi.fn();
     const onClose = vi.fn();
@@ -19,6 +19,7 @@ describe("WealthTrack navigation and controls", () => {
     render(
       <FinanceSidebar
         model={changedModel}
+        me={meSubject}
         activeView="overview"
         mobileOpen
         onNavigate={onNavigate}
@@ -26,6 +27,8 @@ describe("WealthTrack navigation and controls", () => {
       />,
     );
 
+    expect(screen.getByText(meSubject.householdName)).toBeVisible();
+    expect(screen.getByText(meSubject.displayName)).toBeVisible();
     expect(
       screen.getByRole("button", { name: model.copy.closeNavigation }),
     ).toBeVisible();
@@ -39,13 +42,15 @@ describe("WealthTrack navigation and controls", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("renders offline, disconnected, and connected states with a theme action", async () => {
+  it("renders subject from /me, offline/connected states, theme toggle, and sign-out", async () => {
     const user = userEvent.setup();
     const onTheme = vi.fn();
     const onNavigation = vi.fn();
+    const onSignOut = vi.fn();
     const { rerender } = render(
       <FinanceTopbar
         model={model}
+        me={meSubject}
         activeView="overview"
         connected={false}
         offline
@@ -53,9 +58,13 @@ describe("WealthTrack navigation and controls", () => {
         mobileOpen={false}
         onToggleTheme={onTheme}
         onToggleNavigation={onNavigation}
+        onSignOut={onSignOut}
       />,
     );
 
+    expect(screen.getByLabelText(model.copy.signedInAs)).toHaveTextContent(
+      meSubject.displayName,
+    );
     expect(screen.getByText(model.copy.deviceOffline)).toBeVisible();
     await user.click(
       screen.getByRole("button", { name: model.copy.themeToggle }),
@@ -63,12 +72,15 @@ describe("WealthTrack navigation and controls", () => {
     await user.click(
       screen.getByRole("button", { name: model.copy.openNavigation }),
     );
+    await user.click(screen.getByRole("button", { name: model.copy.signOut }));
     expect(onTheme).toHaveBeenCalledOnce();
     expect(onNavigation).toHaveBeenCalledOnce();
+    expect(onSignOut).toHaveBeenCalledOnce();
 
     rerender(
       <FinanceTopbar
         model={model}
+        me={meSubject}
         activeView="transactions"
         connected={false}
         offline={false}
@@ -76,6 +88,7 @@ describe("WealthTrack navigation and controls", () => {
         mobileOpen
         onToggleTheme={onTheme}
         onToggleNavigation={onNavigation}
+        onSignOut={onSignOut}
       />,
     );
     expect(screen.getByText(model.copy.serviceUnavailable)).toBeVisible();
@@ -86,6 +99,7 @@ describe("WealthTrack navigation and controls", () => {
     rerender(
       <FinanceTopbar
         model={model}
+        me={meSubject}
         activeView="overview"
         connected
         offline={false}
@@ -93,6 +107,7 @@ describe("WealthTrack navigation and controls", () => {
         mobileOpen={false}
         onToggleTheme={onTheme}
         onToggleNavigation={onNavigation}
+        onSignOut={onSignOut}
       />,
     );
     expect(screen.getByText(model.copy.serviceConnected)).toBeVisible();
@@ -110,6 +125,7 @@ describe("WealthTrack navigation and controls", () => {
       <>
         <FinancePageHeading
           model={model}
+          me={meSubject}
           activeView="overview"
           description={model.copy.overviewDescription}
           onRefresh={onRefresh}

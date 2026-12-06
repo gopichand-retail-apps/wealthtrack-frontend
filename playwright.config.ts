@@ -38,6 +38,12 @@ export default defineConfig({
         WEALTHTRACK_DB_PATH: ":memory:",
         WEALTHTRACK_ALLOWED_ORIGINS: frontendUrl,
         WEALTHTRACK_E2E_RATE_LIMIT: "1000",
+        ...(process.env.WEALTHTRACK_DEMO_PASSPHRASE
+          ? {
+              WEALTHTRACK_DEMO_PASSPHRASE:
+                process.env.WEALTHTRACK_DEMO_PASSPHRASE,
+            }
+          : {}),
       },
     },
     {
