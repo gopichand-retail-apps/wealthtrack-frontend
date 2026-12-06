@@ -52,14 +52,19 @@ describe("WealthTrack workspace", () => {
     );
   });
 
-  it("shows a visible bootstrap error if the content model cannot be loaded", async () => {
+  it("falls back to the bundled content model if loading live settings fails", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(new Response("missing", { status: 404 })),
     );
     render(<WealthTrackApp />);
 
-    expect(await screen.findByText("CONTENT_MODEL_UNAVAILABLE")).toBeVisible();
+    expect(
+      await screen.findByText(model.copy.modelFallbackNotice),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("CONTENT_MODEL_UNAVAILABLE"),
+    ).not.toBeInTheDocument();
   });
 
   it("updates existing document description metadata from the content model", async () => {

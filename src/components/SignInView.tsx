@@ -1,5 +1,5 @@
 import { Moon, RefreshCw, ShieldCheck, Sun, Wallet } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError } from "../lib/api";
 import { copy, nestedCopy } from "../lib/format";
 import type { ProfileSummary, PublicModel, ThemeMode } from "../lib/types";
@@ -10,6 +10,7 @@ interface SignInViewProps {
   loading: boolean;
   loadError: string | null;
   notice: string | null;
+  fallbackBanner?: ReactNode;
   theme: ThemeMode;
   isMockMode: "mock" | "live";
   onToggleTheme: () => void;
@@ -70,6 +71,7 @@ export function SignInView(props: SignInViewProps) {
             <ThemeIcon size={17} />
           </button>
         </div>
+        {props.fallbackBanner}
         <section className="panel sign-in-card" aria-labelledby="signin-title">
           <span className="section-kicker">
             <ShieldCheck size={14} aria-hidden="true" />{" "}

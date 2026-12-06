@@ -152,6 +152,8 @@
     "noProfilesDescription": "No household profiles exist in this database yet. Start the backend with WEALTHTRACK_DEMO_PASSPHRASE set to seed the synthetic demo households and profiles.",
     "noProfilesCommand": "WEALTHTRACK_DEMO_PASSPHRASE=<synthetic-passphrase> npm start",
     "viewerReadOnly": "Viewer access is read-only. Ask an owner or planner to preview or import transactions.",
+    "modelFallbackNotice": "Using bundled configuration while live settings are unavailable.",
+    "modelFallbackRetry": "Retry settings",
     "primaryNavigation": "Primary navigation",
     "openNavigation": "Open navigation",
     "closeNavigation": "Close navigation",

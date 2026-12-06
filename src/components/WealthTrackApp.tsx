@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { RefreshCw } from "lucide-react";
+import bundledModelEnvelope from "../../public/wealthtrack-model.json";
 import { isMock } from "../config";
 import {
   readThemePreference,
@@ -12,6 +20,7 @@ import {
   getMe,
   getProfiles,
   loadModel,
+  parsePublicModel,
 } from "../lib/api";
 import { copy } from "../lib/format";
 import type {
@@ -24,8 +33,12 @@ import { FinanceWorkspace } from "./FinanceWorkspace";
 import { SignInView } from "./SignInView";
 
 export function WealthTrackApp() {
-  const [model, setModel] = useState<PublicModel | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [modelState, setModelState] = useState<{
+    model: PublicModel | null;
+    usingFallback: boolean;
+    retrying: boolean;
+  }>({ model: null, usingFallback: false, retrying: false });
+  const [modelAttempt, setModelAttempt] = useState(0);
   const [offline, setOffline] = useState(() => !navigator.onLine);
 
   useEffect(() => {
@@ -43,34 +56,68 @@ export function WealthTrackApp() {
     void loadModel(controller.signal)
       .then((loadedModel) => {
         updateDocumentMetadata(loadedModel);
-        setModel(loadedModel);
+        setModelState({
+          model: loadedModel,
+          usingFallback: false,
+          retrying: false,
+        });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+        if (controller.signal.aborted) return;
+        const fallbackModel = parsePublicModel(bundledModelEnvelope);
+        updateDocumentMetadata(fallbackModel);
+        setModelState({
+          model: fallbackModel,
+          usingFallback: true,
+          retrying: false,
+        });
       });
     return () => controller.abort();
-  }, []);
+  }, [modelAttempt]);
 
-  if (!model) {
+  if (!modelState.model) {
     return (
-      <main className="boot-state" role={failed ? "alert" : "status"}>
-        {failed ? (
-          <code>CONTENT_MODEL_UNAVAILABLE</code>
-        ) : (
-          <span className="loading-spinner" aria-hidden="true" />
-        )}
+      <main className="boot-state" role="status">
+        <span className="loading-spinner" aria-hidden="true" />
       </main>
     );
   }
-  return <WealthTrackSessionHost model={model} offline={offline} />;
+
+  const fallbackBanner = modelState.usingFallback ? (
+    <div className="offline-notice model-fallback-banner" role="status">
+      <span>{copy(modelState.model, "modelFallbackNotice")}</span>
+      <button
+        className="button button-secondary"
+        type="button"
+        disabled={modelState.retrying}
+        onClick={() => {
+          setModelState((current) => ({ ...current, retrying: true }));
+          setModelAttempt((value) => value + 1);
+        }}
+      >
+        <RefreshCw size={14} aria-hidden="true" />
+        {copy(modelState.model, "modelFallbackRetry")}
+      </button>
+    </div>
+  ) : null;
+
+  return (
+    <WealthTrackSessionHost
+      model={modelState.model}
+      offline={offline}
+      fallbackBanner={fallbackBanner}
+    />
+  );
 }
 
 function WealthTrackSessionHost({
   model,
   offline,
+  fallbackBanner,
 }: {
   model: PublicModel;
   offline: boolean;
+  fallbackBanner?: ReactNode;
 }) {
   const filters = useFinanceFilters(model);
   const importDraft = useImportDraft();
@@ -168,6 +215,7 @@ function WealthTrackSessionHost({
         loading={profilesLoading}
         loadError={profilesError}
         notice={sessionNotice}
+        fallbackBanner={fallbackBanner}
         theme={theme}
         isMockMode={isMock ? "mock" : "live"}
         onToggleTheme={toggleTheme}
@@ -184,6 +232,7 @@ function WealthTrackSessionHost({
       session={session}
       filters={filters}
       importDraft={importDraft}
+      fallbackBanner={fallbackBanner}
       theme={theme}
       onToggleTheme={toggleTheme}
       onUnauthorized={handleUnauthorized}

@@ -115,13 +115,7 @@ async function sendRequest(
   }
 }
 
-export async function loadModel(signal?: AbortSignal): Promise<PublicModel> {
-  const response = await fetch("/wealthtrack-model.json", {
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) throw new Error("Public content model is unavailable.");
-  const payload: unknown = await response.json();
+export function parsePublicModel(payload: unknown): PublicModel {
   const parsed = publicModelSchema.safeParse(payload);
   if (!parsed.success) throw new Error("Public content model is invalid.");
   return {
@@ -131,6 +125,16 @@ export async function loadModel(signal?: AbortSignal): Promise<PublicModel> {
       apiBaseUrl: resolveApiBaseUrl(parsed.data.app.apiBaseUrl),
     },
   };
+}
+
+export async function loadModel(signal?: AbortSignal): Promise<PublicModel> {
+  const response = await fetch("/wealthtrack-model.json", {
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) throw new Error("Public content model is unavailable.");
+  const payload: unknown = await response.json();
+  return parsePublicModel(payload);
 }
 
 async function requestData<T>(

@@ -54,6 +54,21 @@ describe("WealthTrack content model", () => {
     const missingRoleLabel = structuredClone(envelope);
     Reflect.deleteProperty(missingRoleLabel.messages.roleLabels, "viewer");
     expect(contentModelSchema.safeParse(missingRoleLabel).success).toBe(false);
+
+    const missingFallbackNotice = structuredClone(envelope);
+    Reflect.deleteProperty(
+      missingFallbackNotice.messages,
+      "modelFallbackNotice",
+    );
+    expect(contentModelSchema.safeParse(missingFallbackNotice).success).toBe(
+      false,
+    );
+
+    const missingFallbackRetry = structuredClone(envelope);
+    Reflect.deleteProperty(missingFallbackRetry.messages, "modelFallbackRetry");
+    expect(contentModelSchema.safeParse(missingFallbackRetry).success).toBe(
+      false,
+    );
   });
 
   it("requires translated copy and formats integer-cent values", () => {

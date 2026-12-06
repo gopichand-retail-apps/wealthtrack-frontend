@@ -981,6 +981,9 @@
   align-items: center;
   justify-content: space-between;
 }
+.sign-in-main .model-fallback-banner {
+  margin-bottom: 0;
+}
 .sign-in-brand {
   display: flex;
   align-items: center;

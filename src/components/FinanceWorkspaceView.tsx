@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { RefreshCw, WifiOff } from "lucide-react";
 import {
   FinancePageHeading,
@@ -13,8 +14,10 @@ type FinanceWorkspaceController = ReturnType<typeof useFinanceWorkspace>;
 
 export function FinanceWorkspaceView({
   controller,
+  fallbackBanner,
 }: {
   controller: FinanceWorkspaceController;
+  fallbackBanner?: ReactNode;
 }) {
   return (
     <div
@@ -56,6 +59,7 @@ export function FinanceWorkspaceView({
             onExport={() => void controller.exportCurrentTransactions()}
             onImport={controller.openImport}
           />
+          {fallbackBanner}
           {controller.offline ? (
             <div className="offline-notice" role="status">
               <WifiOff size={17} aria-hidden="true" />
