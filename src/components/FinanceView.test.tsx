@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   accounts,
@@ -68,8 +68,11 @@ describe("finance view states and routing", () => {
     expect(onRetry).toHaveBeenCalledOnce();
   });
 
-  it("routes to every customer-facing finance view", () => {
+  it("routes to every customer-facing finance view", async () => {
     const { rerender } = render(<FinanceView {...viewProps()} />);
+    await act(async () => {
+      await import("./FinanceCharts");
+    });
     expect(screen.getByRole("img", { name: /Cash flow:/ })).toBeVisible();
 
     rerender(<FinanceView {...viewProps({ view: "transactions" })} />);

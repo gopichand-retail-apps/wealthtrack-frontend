@@ -110,6 +110,7 @@ UI entry and interaction owners:
 - [src/components/FinanceWorkspace.tsx](../src/components/FinanceWorkspace.tsx)
 - [src/components/FinanceWorkspaceView.tsx](../src/components/FinanceWorkspaceView.tsx)
 - [src/components/OverviewView.tsx](../src/components/OverviewView.tsx)
+- [src/components/FinanceCharts.tsx](../src/components/FinanceCharts.tsx) renders both Overview charts in a shared Recharts chunk. `React.lazy` requests the chunk when the Overview has finance data. Metric cards, account balances, and navigation render while reserved chart areas show a loading status. If the chart module fails to load, the affected panel shows an error and the rest of the workspace remains usable.
 - [src/components/PlansView.tsx](../src/components/PlansView.tsx)
 - [src/components/TransactionsView.tsx](../src/components/TransactionsView.tsx)
 - [src/components/WealthTrackApp.tsx](../src/components/WealthTrackApp.tsx)
