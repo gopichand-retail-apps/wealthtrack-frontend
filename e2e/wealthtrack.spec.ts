@@ -456,6 +456,27 @@ test("theme toggle changes appearance and mobile layout fits viewport", async ({
     "data-theme",
     "dark",
   );
+  // Resize with a live tooltip so the old desktop cursor offset is exercised.
+  const chart = page.locator(".chart-canvas");
+  await chart.locator("svg.recharts-surface").hover();
+  await expect(chart.locator(".recharts-default-tooltip")).toBeVisible();
+  for (const width of [768, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const headerBottom = await page
+      .locator(".finance-topbar")
+      .evaluate((bar) => bar.getBoundingClientRect().bottom);
+    const buttonBottom = await page
+      .locator(".sign-out-button")
+      .evaluate((button) => button.getBoundingClientRect().bottom);
+    expect(buttonBottom).toBeLessThanOrEqual(headerBottom);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBe(width);
+  }
+  await chart.locator("svg.recharts-surface").hover();
+  await expect(chart.locator(".recharts-default-tooltip")).toBeInViewport({
+    ratio: 1,
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
