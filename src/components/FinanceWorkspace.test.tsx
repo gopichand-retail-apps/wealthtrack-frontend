@@ -4,25 +4,40 @@ import { describe, expect, it, vi } from "vitest";
 import {
   installApiFetch,
   jsonResponse,
+  meSubject,
   model,
   summary,
   transactions,
 } from "../../tests/wealthtrack-fixtures";
 import { WealthTrackApp } from "./WealthTrackApp";
 
+async function signInWorkspace(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByRole("heading", {
+    name: model.copy.signInTitle,
+    level: 1,
+  });
+  await user.type(
+    screen.getByLabelText(model.copy.passphraseLabel),
+    "synthetic-passphrase",
+  );
+  await user.click(
+    screen.getByRole("button", { name: model.copy.signInButton }),
+  );
+  await screen.findByRole("heading", { name: model.copy.overview, level: 1 });
+}
+
 describe("WealthTrack workspace", () => {
-  it("loads the model, document metadata, summary, and connected service state", async () => {
+  it("signs in, shows /me subject in header, and loads summary data", async () => {
+    const user = userEvent.setup();
     installApiFetch();
     render(<WealthTrackApp />);
+    await signInWorkspace(user);
 
-    expect(
-      await screen.findByRole("heading", {
-        name: model.copy.overview,
-        level: 1,
-      }),
-    ).toBeVisible();
     await waitFor(() =>
       expect(document.querySelectorAll(".metric-card")).toHaveLength(4),
+    );
+    expect(screen.getByLabelText(model.copy.signedInAs)).toHaveTextContent(
+      meSubject.displayName,
     );
     expect(screen.getByText(model.copy.serviceConnected)).toBeVisible();
     expect(document.title).toBe(`${model.app.name} | ${model.app.descriptor}`);
@@ -37,17 +52,23 @@ describe("WealthTrack workspace", () => {
     );
   });
 
-  it("shows a visible bootstrap error if the content model cannot be loaded", async () => {
+  it("falls back to the bundled content model if loading live settings fails", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(new Response("missing", { status: 404 })),
     );
     render(<WealthTrackApp />);
 
-    expect(await screen.findByText("CONTENT_MODEL_UNAVAILABLE")).toBeVisible();
+    expect(
+      await screen.findByText(model.copy.modelFallbackNotice),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("CONTENT_MODEL_UNAVAILABLE"),
+    ).not.toBeInTheDocument();
   });
 
   it("updates existing document description metadata from the content model", async () => {
+    const user = userEvent.setup();
     const description = document.createElement("meta");
     description.name = "description";
     description.content = "old description";
@@ -55,7 +76,7 @@ describe("WealthTrack workspace", () => {
     installApiFetch();
     render(<WealthTrackApp />);
 
-    await screen.findByRole("heading", { name: model.copy.overview, level: 1 });
+    await signInWorkspace(user);
     expect(document.querySelectorAll('meta[name="description"]')).toHaveLength(
       1,
     );
@@ -66,6 +87,7 @@ describe("WealthTrack workspace", () => {
     const user = userEvent.setup();
     installApiFetch();
     render(<WealthTrackApp />);
+    await signInWorkspace(user);
     const navigation = await screen.findByRole("navigation", {
       name: model.copy.primaryNavigation,
     });
@@ -115,12 +137,14 @@ describe("WealthTrack workspace", () => {
   });
 
   it("displays disconnected state and reloads after reconnecting", async () => {
+    const user = userEvent.setup();
     Object.defineProperty(window.navigator, "onLine", {
       configurable: true,
       value: false,
     });
     installApiFetch();
     render(<WealthTrackApp />);
+    await signInWorkspace(user);
 
     expect(await screen.findByText(model.copy.offlineNotice)).toBeVisible();
     expect(screen.getByText(model.copy.deviceOffline)).toBeVisible();
@@ -139,6 +163,7 @@ describe("WealthTrack workspace", () => {
   });
 
   it("shows a safe API error and recovers when the user retries", async () => {
+    const user = userEvent.setup();
     let summaryRequests = 0;
     const fetchMock = installApiFetch({
       "/api/v1/summary": () =>
@@ -155,6 +180,7 @@ describe("WealthTrack workspace", () => {
           : jsonResponse({ data: summary }),
     });
     render(<WealthTrackApp />);
+    await signInWorkspace(user);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       model.copy.errors.server,
@@ -162,9 +188,7 @@ describe("WealthTrack workspace", () => {
     expect(
       screen.queryByText("private database detail"),
     ).not.toBeInTheDocument();
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: model.copy.retry }));
+    await user.click(screen.getByRole("button", { name: model.copy.retry }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(7));
     await waitFor(() =>
       expect(document.querySelectorAll(".metric-card")).toHaveLength(4),
@@ -185,8 +209,8 @@ describe("WealthTrack workspace", () => {
     vi.stubGlobal("URL", TestURL);
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     render(<WealthTrackApp />);
+    await signInWorkspace(user);
 
-    await screen.findByRole("heading", { name: model.copy.overview, level: 1 });
     await user.click(screen.getByRole("button", { name: model.copy.export }));
 
     expect(createObjectUrl).toHaveBeenCalledOnce();
@@ -198,7 +222,7 @@ describe("WealthTrack workspace", () => {
     const user = userEvent.setup();
     installApiFetch();
     render(<WealthTrackApp />);
-    await screen.findByRole("heading", { name: model.copy.overview, level: 1 });
+    await signInWorkspace(user);
 
     await user.click(
       screen.getByRole("button", { name: model.copy.themeToggle }),
@@ -224,6 +248,7 @@ describe("WealthTrack workspace", () => {
   });
 
   it("shows a safe notice if transaction export fails", async () => {
+    const user = userEvent.setup();
     let exportFailure = false;
     installApiFetch({
       "/api/v1/transactions": (input) => {
@@ -243,13 +268,12 @@ describe("WealthTrack workspace", () => {
       },
     });
     render(<WealthTrackApp />);
+    await signInWorkspace(user);
     await waitFor(() =>
       expect(document.querySelectorAll(".metric-card")).toHaveLength(4),
     );
     exportFailure = true;
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: model.copy.export }));
+    await user.click(screen.getByRole("button", { name: model.copy.export }));
 
     expect(await screen.findByText(model.copy.errors.server)).toBeVisible();
     expect(screen.queryByText("private export detail")).not.toBeInTheDocument();

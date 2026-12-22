@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { resolveApiBaseUrl } from "../config";
-import { publicModelSchema } from "./schemas";
 import { copy, nestedCopy } from "./format";
 import {
   accountListSchema,
@@ -12,6 +11,11 @@ import {
   importIssueListSchema,
   importPreviewSchema,
   importResultSchema,
+  meSubjectSchema,
+  profileListSchema,
+  publicModelSchema,
+  sessionResultSchema,
+  signOutSchema,
   transactionListSchema,
 } from "./schemas";
 import type { ImportIssue, PublicModel } from "./types";
@@ -53,12 +57,17 @@ const errorCopyByCode: Readonly<Record<string, string>> = {
   INVALID_FILTER: "invalidRequest",
   INVALID_CATEGORY: "invalidRequest",
   INVALID_IMPORT_REQUEST: "invalidRequest",
+  INVALID_SESSION_REQUEST: "invalidRequest",
   IDEMPOTENCY_KEY_REQUIRED: "invalidRequest",
   IDEMPOTENCY_KEY_REUSED: "idempotencyKeyReused",
   INVALID_JSON: "invalidRequest",
   INVALID_CSV: "invalidCsv",
   PAYLOAD_TOO_LARGE: "payloadTooLarge",
   ORIGIN_NOT_ALLOWED: "originNotAllowed",
+  UNAUTHORIZED: "unauthorized",
+  AUTH_FAILED: "authFailed",
+  FORBIDDEN: "forbidden",
+  SIGN_IN_THROTTLED: "signInThrottled",
   ACCOUNT_NOT_FOUND: "notFound",
   NOT_FOUND: "notFound",
   RATE_LIMITED: "rateLimited",
@@ -67,6 +76,10 @@ const errorCopyByCode: Readonly<Record<string, string>> = {
 
 function getErrorMessage(model: PublicModel, code: string): string {
   return nestedCopy(model, "errors", errorCopyByCode[code] ?? "server");
+}
+
+function bearerHeaders(token: string, extra?: HeadersInit): HeadersInit {
+  return { Authorization: `Bearer ${token}`, ...extra };
 }
 
 type RequestOptions = {
@@ -102,13 +115,7 @@ async function sendRequest(
   }
 }
 
-export async function loadModel(signal?: AbortSignal): Promise<PublicModel> {
-  const response = await fetch("/wealthtrack-model.json", {
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) throw new Error("Public content model is unavailable.");
-  const payload: unknown = await response.json();
+export function parsePublicModel(payload: unknown): PublicModel {
   const parsed = publicModelSchema.safeParse(payload);
   if (!parsed.success) throw new Error("Public content model is invalid.");
   return {
@@ -118,6 +125,16 @@ export async function loadModel(signal?: AbortSignal): Promise<PublicModel> {
       apiBaseUrl: resolveApiBaseUrl(parsed.data.app.apiBaseUrl),
     },
   };
+}
+
+export async function loadModel(signal?: AbortSignal): Promise<PublicModel> {
+  const response = await fetch("/wealthtrack-model.json", {
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) throw new Error("Public content model is unavailable.");
+  const payload: unknown = await response.json();
+  return parsePublicModel(payload);
 }
 
 async function requestData<T>(
@@ -198,8 +215,37 @@ export function getHealth(model: PublicModel, signal?: AbortSignal) {
   return requestData(model, "/health", healthSchema, { signal });
 }
 
+export function getProfiles(model: PublicModel, signal?: AbortSignal) {
+  return requestData(model, "/profiles", profileListSchema, { signal });
+}
+
+export function createSession(
+  model: PublicModel,
+  credentials: { profileId: string; passphrase: string },
+) {
+  return requestData(model, "/session", sessionResultSchema, {
+    method: "POST",
+    body: JSON.stringify(credentials),
+  });
+}
+
+export function getMe(model: PublicModel, token: string, signal?: AbortSignal) {
+  return requestData(model, "/me", meSubjectSchema, {
+    signal,
+    headers: bearerHeaders(token),
+  });
+}
+
+export function deleteSession(model: PublicModel, token: string) {
+  return requestData(model, "/session", signOutSchema, {
+    method: "DELETE",
+    headers: bearerHeaders(token),
+  });
+}
+
 export function getSummary(
   model: PublicModel,
+  token: string,
   days: number,
   signal?: AbortSignal,
 ) {
@@ -207,16 +253,24 @@ export function getSummary(
     model,
     `/summary${query({ days })}`,
     financeSummarySchema,
-    { signal },
+    { signal, headers: bearerHeaders(token) },
   );
 }
 
-export function getAccounts(model: PublicModel, signal?: AbortSignal) {
-  return requestData(model, "/accounts", accountListSchema, { signal });
+export function getAccounts(
+  model: PublicModel,
+  token: string,
+  signal?: AbortSignal,
+) {
+  return requestData(model, "/accounts", accountListSchema, {
+    signal,
+    headers: bearerHeaders(token),
+  });
 }
 
 export function getTransactions(
   model: PublicModel,
+  token: string,
   filters: {
     days?: number;
     category?: string;
@@ -230,51 +284,82 @@ export function getTransactions(
     model,
     `/transactions${query(filters)}`,
     transactionListSchema,
-    { signal },
+    { signal, headers: bearerHeaders(token) },
   );
 }
 
-export function getBudgets(model: PublicModel, signal?: AbortSignal) {
-  return requestData(model, "/budgets", budgetListSchema, { signal });
+export function getBudgets(
+  model: PublicModel,
+  token: string,
+  signal?: AbortSignal,
+) {
+  return requestData(model, "/budgets", budgetListSchema, {
+    signal,
+    headers: bearerHeaders(token),
+  });
 }
 
-export function getGoals(model: PublicModel, signal?: AbortSignal) {
-  return requestData(model, "/goals", goalListSchema, { signal });
+export function getGoals(
+  model: PublicModel,
+  token: string,
+  signal?: AbortSignal,
+) {
+  return requestData(model, "/goals", goalListSchema, {
+    signal,
+    headers: bearerHeaders(token),
+  });
 }
 
-export function getBills(model: PublicModel, signal?: AbortSignal) {
-  return requestData(model, "/bills", billListSchema, { signal });
+export function getBills(
+  model: PublicModel,
+  token: string,
+  signal?: AbortSignal,
+) {
+  return requestData(model, "/bills", billListSchema, {
+    signal,
+    headers: bearerHeaders(token),
+  });
 }
 
-export function downloadTemplate(model: PublicModel) {
-  return sendRequest(model, "/imports/template");
+export function downloadTemplate(model: PublicModel, token: string) {
+  return sendRequest(model, "/imports/template", {
+    headers: bearerHeaders(token),
+  });
 }
 
-export function previewImport(model: PublicModel, csvText: string) {
+export function previewImport(
+  model: PublicModel,
+  token: string,
+  csvText: string,
+) {
   return requestData(model, "/imports/preview", importPreviewSchema, {
     method: "POST",
+    headers: bearerHeaders(token),
     body: JSON.stringify({ csvText }),
   });
 }
 
 export function commitImport(
   model: PublicModel,
+  token: string,
   csvText: string,
   idempotencyKey: string,
 ) {
   return requestData(model, "/imports", importResultSchema, {
     method: "POST",
-    headers: { "Idempotency-Key": idempotencyKey },
+    headers: bearerHeaders(token, { "Idempotency-Key": idempotencyKey }),
     body: JSON.stringify({ csvText }),
   });
 }
 
 export function exportTransactions(
   model: PublicModel,
+  token: string,
   filters: { days?: number; category?: string; accountId?: string },
 ) {
   return sendRequest(
     model,
     `/transactions${query({ ...filters, limit: 500 })}`,
+    { headers: bearerHeaders(token) },
   );
 }

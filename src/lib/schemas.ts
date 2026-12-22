@@ -1,8 +1,30 @@
 import { z } from "zod";
 
 const stringMapSchema = z.record(z.string(), z.string());
+const roleLabelsSchema = z
+  .object({
+    owner: z.string().min(1),
+    planner: z.string().min(1),
+    viewer: z.string().min(1),
+  })
+  .strict();
 const messagesSchema = z
   .object({
+    signInTitle: z.string().min(1),
+    signInDescription: z.string().min(1),
+    profileLabel: z.string().min(1),
+    passphraseLabel: z.string().min(1),
+    signInButton: z.string().min(1),
+    signingIn: z.string().min(1),
+    signOut: z.string().min(1),
+    signedInAs: z.string().min(1),
+    sessionCleared: z.string().min(1),
+    noProfilesTitle: z.string().min(1),
+    noProfilesDescription: z.string().min(1),
+    noProfilesCommand: z.string().min(1),
+    viewerReadOnly: z.string().min(1),
+    modelFallbackNotice: z.string().min(1),
+    modelFallbackRetry: z.string().min(1),
     errors: z
       .object({
         invalidRequest: z.string().min(1),
@@ -10,11 +32,16 @@ const messagesSchema = z
         idempotencyKeyReused: z.string().min(1),
         payloadTooLarge: z.string().min(1),
         originNotAllowed: z.string().min(1),
+        unauthorized: z.string().min(1),
+        authFailed: z.string().min(1),
+        forbidden: z.string().min(1),
+        signInThrottled: z.string().min(1),
         notFound: z.string().min(1),
         rateLimited: z.string().min(1),
         server: z.string().min(1),
       })
       .strict(),
+    roleLabels: roleLabelsSchema,
     reports: stringMapSchema,
     importIssues: stringMapSchema,
     categories: stringMapSchema,
@@ -290,3 +317,27 @@ export const healthSchema = z.object({
   service: z.string(),
   storage: z.string(),
 });
+
+export const householdRoleSchema = z.enum(["owner", "planner", "viewer"]);
+export const profileSummarySchema = z.object({
+  id: z.string(),
+  householdId: z.string(),
+  householdName: z.string(),
+  displayName: z.string(),
+  role: householdRoleSchema,
+});
+export const profileListSchema = z.array(profileSummarySchema);
+export const sessionResultSchema = z.object({
+  token: z.string().min(1),
+  expiresAt: z.string(),
+  idleExpiresAt: z.string(),
+  profile: profileSummarySchema,
+});
+export const meSubjectSchema = z.object({
+  profileId: z.string(),
+  householdId: z.string(),
+  householdName: z.string(),
+  displayName: z.string(),
+  role: householdRoleSchema,
+});
+export const signOutSchema = z.object({ signedOut: z.boolean() });

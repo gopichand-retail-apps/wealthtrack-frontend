@@ -30,11 +30,12 @@ function csvAmountCell(cents: number): string {
 export function createTransactionsCsv(
   model: PublicModel,
   transactions: Transaction[],
+  accounts: Array<{ id: string; name: string }> = [],
 ): string {
   const rows = transactions.map((transaction) => {
-    const account = model.seed.accounts.find(
-      (item) => item.id === transaction.accountId,
-    );
+    const account =
+      accounts.find((item) => item.id === transaction.accountId) ??
+      model.seed.accounts.find((item) => item.id === transaction.accountId);
     return [
       csvTextCell(transaction.date.slice(0, 10)),
       csvTextCell(transaction.description),

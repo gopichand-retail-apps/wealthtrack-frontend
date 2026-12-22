@@ -4,6 +4,28 @@ import { publicModelSchema } from "./schemas";
 export type PublicModel = z.infer<typeof publicModelSchema>;
 export type WorkspaceView = PublicModel["navigation"][number]["id"];
 export type ThemeMode = "light" | "dark";
+export type HouseholdRole = "owner" | "planner" | "viewer";
+
+export interface ProfileSummary {
+  id: string;
+  householdId: string;
+  householdName: string;
+  displayName: string;
+  role: HouseholdRole;
+}
+
+export interface MeSubject {
+  profileId: string;
+  householdId: string;
+  householdName: string;
+  displayName: string;
+  role: HouseholdRole;
+}
+
+export interface AuthSession {
+  token: string;
+  me: MeSubject;
+}
 
 export interface AccountSummary {
   id: string;

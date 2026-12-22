@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { z } from "zod";
 
 const pageTitle = "Overview";
@@ -25,9 +25,38 @@ declare global {
   }
 }
 
-async function transactionCount(page: import("@playwright/test").Page) {
+function demoPassphrase(): string {
+  const value = process.env.WEALTHTRACK_DEMO_PASSPHRASE;
+  if (!value) {
+    throw new Error("WEALTHTRACK_DEMO_PASSPHRASE must be set to run E2E.");
+  }
+  return value;
+}
+
+async function apiToken(page: Page, profileId = "a-owner"): Promise<string> {
+  const response = await page.request.post(`${apiBaseUrl}/session`, {
+    data: { profileId, passphrase: demoPassphrase() },
+  });
+  expect(response.status()).toBe(201);
+  return ((await response.json()) as { data: { token: string } }).data.token;
+}
+
+async function signInUi(page: Page, profileId = "a-owner") {
+  await expect(
+    page.getByRole("heading", { name: "Sign in to a household", level: 1 }),
+  ).toBeVisible();
+  await page.getByLabel("Profile").selectOption(profileId);
+  await page.getByLabel("Passphrase").fill(demoPassphrase());
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(
+    page.getByRole("heading", { name: pageTitle, level: 1 }),
+  ).toBeVisible();
+}
+
+async function transactionCount(page: Page, token: string) {
   const response = await page.request.get(
     `${apiBaseUrl}/transactions?days=30&limit=500`,
+    { headers: { Authorization: `Bearer ${token}` } },
   );
   expect(response.ok()).toBeTruthy();
   const payload = (await response.json()) as { data: unknown[] };
@@ -44,9 +73,7 @@ test.beforeEach(async ({ page }) => {
     await route.fulfill({ response, json: parsed.data });
   });
   await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: pageTitle, level: 1 }),
-  ).toBeVisible();
+  await signInUi(page);
   await expect(page.locator(".finance-shell")).toHaveAttribute(
     "data-mode",
     expectedDataMode,
@@ -61,6 +88,7 @@ test("Flow 1: opens the finance workspace with live summary data", async ({
     page.getByRole("navigation", { name: "Primary navigation" }),
   ).toBeVisible();
   await expect(page.getByText("Finance service connected")).toBeVisible();
+  await expect(page.getByLabel("Signed in")).toContainText("Taylor Morgan");
 });
 
 test("Flow 2: reviews cash flow and categorized spending", async ({ page }) => {
@@ -108,7 +136,8 @@ test("Flow 4: validates a CSV and displays a preview before commit", async ({
 test("Flow 5: rejects invalid CSV without changing stored transactions", async ({
   page,
 }) => {
-  const beforeCount = await transactionCount(page);
+  const token = await apiToken(page);
+  const beforeCount = await transactionCount(page, token);
   const today = new Date().toISOString().slice(0, 10);
   await page.getByRole("button", { name: "Import", exact: true }).click();
   await page.locator("#wealthtrack-csv").setInputFiles({
@@ -127,7 +156,7 @@ test("Flow 5: rejects invalid CSV without changing stored transactions", async (
   await expect(
     page.getByRole("button", { name: "Import transactions" }),
   ).toBeDisabled();
-  expect(await transactionCount(page)).toBe(beforeCount);
+  expect(await transactionCount(page, token)).toBe(beforeCount);
 });
 
 test("unsafe aggregate-cent imports remain uncommittable", async ({ page }) => {
@@ -155,7 +184,8 @@ test("unsafe aggregate-cent imports remain uncommittable", async ({ page }) => {
 test("Flow 6: commits a valid import and refreshes the dashboard", async ({
   page,
 }) => {
-  const beforeCount = await transactionCount(page);
+  const token = await apiToken(page);
+  const beforeCount = await transactionCount(page, token);
   const today = new Date().toISOString().slice(0, 10);
   await page.getByRole("button", { name: "Import", exact: true }).click();
   await page.locator("#wealthtrack-csv").setInputFiles({
@@ -170,12 +200,13 @@ test("Flow 6: commits a valid import and refreshes the dashboard", async ({
   await expect(
     page.getByText("Transactions imported successfully."),
   ).toBeVisible();
-  expect(await transactionCount(page)).toBe(beforeCount + 1);
+  expect(await transactionCount(page, token)).toBe(beforeCount + 1);
 });
 
 test("transaction CSV export neutralizes formula text and preserves exact cents", async ({
   page,
 }) => {
+  const token = await apiToken(page);
   const today = new Date().toISOString().slice(0, 10);
   const description = '=HYPERLINK("https://example.invalid","Open")';
   const csvField = (value: string) => `"${value.replaceAll('"', '""')}"`;
@@ -186,7 +217,10 @@ test("transaction CSV export neutralizes formula text and preserves exact cents"
       .join(","),
   ].join("\n");
   const response = await page.request.post(`${apiBaseUrl}/imports`, {
-    headers: { "Idempotency-Key": "playwright-formula-safe-export" },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Idempotency-Key": "playwright-formula-safe-export",
+    },
     data: { csvText },
   });
   expect(response.status()).toBe(201);
@@ -219,6 +253,7 @@ test("transaction CSV export neutralizes formula text and preserves exact cents"
 test("CSV template downloads and the API replays idempotent imports", async ({
   page,
 }) => {
+  const token = await apiToken(page);
   await page.getByRole("button", { name: "Import", exact: true }).click();
   const downloadEvent = page.waitForEvent("download");
   await page.getByRole("link", { name: "Download CSV template" }).click();
@@ -227,7 +262,10 @@ test("CSV template downloads and the API replays idempotent imports", async ({
 
   const today = new Date().toISOString().slice(0, 10);
   const csvText = `date,description,category,account,amount,currency\n${today},Idempotent sample,income,checking,5.00,USD`;
-  const headers = { "Idempotency-Key": "playwright-idempotent-import" };
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    "Idempotency-Key": "playwright-idempotent-import",
+  };
   const first = await page.request.post(`${apiBaseUrl}/imports`, {
     headers,
     data: { csvText },
@@ -289,9 +327,7 @@ test("keeps architecture documentation outside the product UI", async ({
   );
 });
 
-test("replaces model locale, shopper copy, and document metadata", async ({
-  page,
-}) => {
+test("replaces model locale, copy, and document metadata", async ({ page }) => {
   const response = await page.request.get("/wealthtrack-model.json");
   const englishModel = await response.json();
   const localizedModel = {
@@ -299,6 +335,7 @@ test("replaces model locale, shopper copy, and document metadata", async ({
     locale: "fr-FR",
     messages: {
       ...englishModel.messages,
+      signInTitle: "Connexion au foyer",
       overview: "Vue d’ensemble",
     },
     data: {
@@ -314,6 +351,12 @@ test("replaces model locale, shopper copy, and document metadata", async ({
     route.fulfill({ json: localizedModel }),
   );
   await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Connexion au foyer", level: 1 }),
+  ).toBeVisible();
+  await page.getByLabel("Profile").selectOption("a-owner");
+  await page.getByLabel("Passphrase").fill(demoPassphrase());
+  await page.getByRole("button", { name: "Sign in" }).click();
 
   await expect(
     page.getByRole("heading", { name: "Vue d’ensemble", level: 1 }),
@@ -404,6 +447,11 @@ test("theme toggle changes appearance and mobile layout fits viewport", async ({
     .poll(() => page.evaluate(() => localStorage.getItem("wealthtrack-theme")))
     .toBe("dark");
   await page.reload();
+  await expect(page.locator(".sign-in-shell")).toHaveAttribute(
+    "data-theme",
+    "dark",
+  );
+  await signInUi(page);
   await expect(page.locator(".finance-shell")).toHaveAttribute(
     "data-theme",
     "dark",

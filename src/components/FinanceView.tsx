@@ -3,11 +3,15 @@ import { BudgetsView, GoalsView, RecurringView } from "./PlansView";
 import { OverviewView } from "./OverviewView";
 import { TransactionsView } from "./TransactionsView";
 import { copy } from "../lib/format";
+import type { ImportDraftController } from "../hooks/useImportDraft";
 import type { FinanceSnapshot } from "./FinanceData";
-import type { PublicModel, WorkspaceView } from "../lib/types";
+import type { HouseholdRole, PublicModel, WorkspaceView } from "../lib/types";
 
 interface FinanceViewProps {
   model: PublicModel;
+  token?: string;
+  role?: HouseholdRole;
+  importDraft?: ImportDraftController;
   view: WorkspaceView;
   snapshot: FinanceSnapshot | null;
   loading: boolean;
@@ -19,6 +23,7 @@ interface FinanceViewProps {
   onCategory: (value: string) => void;
   onAccount: (value: string) => void;
   onRetry: () => void;
+  onUnauthorized?: (token: string) => void;
   onImportComplete: () => void;
 }
 
@@ -84,6 +89,10 @@ export function FinanceView(props: FinanceViewProps) {
       return (
         <ImportWorkflow
           model={props.model}
+          token={props.token}
+          role={props.role}
+          draft={props.importDraft}
+          onUnauthorized={props.onUnauthorized}
           onComplete={props.onImportComplete}
         />
       );

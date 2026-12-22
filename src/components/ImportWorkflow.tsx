@@ -2,79 +2,171 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Download,
-  FileUp,
-  LoaderCircle,
-  RotateCcw,
-  Upload,
-} from "lucide-react";
-import {
   ApiError,
   commitImport,
   downloadTemplate,
   previewImport,
 } from "../lib/api";
-import { copy, formatMoney, nestedCopy } from "../lib/format";
-import { createImportIntent } from "../lib/importIntent";
+import { copy, nestedCopy } from "../lib/format";
 import { classifyCommitFailure } from "../lib/importOutcome";
-import type { ImportOutcome } from "../lib/importOutcome";
-import type { ImportPreview, PublicModel } from "../lib/types";
+import {
+  useImportDraft,
+  type ImportDraftController,
+} from "../hooks/useImportDraft";
+import type { HouseholdRole, PublicModel } from "../lib/types";
 import { ImportOutcomePanel } from "./ImportOutcomePanel";
+import { ImportChooserPanel, ImportPreviewPanel } from "./ImportPanels";
 
 interface ImportWorkflowProps {
   model: PublicModel;
+  token?: string;
+  role?: HouseholdRole;
+  draft?: ImportDraftController;
+  onUnauthorized?: (token: string) => void;
   onComplete: () => void;
 }
 
-export function ImportWorkflow({ model, onComplete }: ImportWorkflowProps) {
-  const [csvText, setCsvText] = useState("");
-  const [fileName, setFileName] = useState("");
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
+export function ImportWorkflow({
+  model,
+  token = "test-token",
+  role = "planner",
+  draft,
+  onUnauthorized,
+  onComplete,
+}: ImportWorkflowProps) {
+  const localDraft = useImportDraft();
+  const activeDraft = draft ?? localDraft;
   const [busy, setBusy] = useState<"preview" | "commit" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
-  const [intent] = useState(createImportIntent);
   const outcomeHeading = useRef<HTMLHeadingElement>(null);
+  const tokenRef = useRef(token);
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
+  const readOnly = role === "viewer";
   const canCommit = Boolean(
-    preview && preview.validCount > 0 && preview.invalidCount === 0,
+    !readOnly &&
+    activeDraft.preview &&
+    activeDraft.preview.validCount > 0 &&
+    activeDraft.preview.invalidCount === 0,
   );
+  const outcomeKind = activeDraft.outcome?.kind;
 
   useEffect(() => {
-    if (outcome) outcomeHeading.current?.focus();
-  }, [outcome]);
+    if (outcomeKind) outcomeHeading.current?.focus();
+  }, [outcomeKind]);
+
+  const actions = createImportActions({
+    model,
+    token,
+    tokenRef,
+    draft: activeDraft,
+    readOnly,
+    canCommit,
+    setBusy,
+    onUnauthorized,
+    onComplete,
+  });
+
+  return (
+    <div className="import-layout">
+      <ImportChooserPanel
+        model={model}
+        draft={activeDraft}
+        readOnly={readOnly}
+        busy={busy}
+        onFile={(file) => void actions.readFile(file)}
+        onPreview={() => void actions.showPreview()}
+        onDownloadTemplate={() => void actions.downloadCsvTemplate()}
+      />
+      {activeDraft.outcome ? (
+        <ImportOutcomePanel
+          model={model}
+          outcome={activeDraft.outcome}
+          headingRef={outcomeHeading}
+        />
+      ) : null}
+      {activeDraft.preview ? (
+        <ImportPreviewPanel
+          model={model}
+          preview={activeDraft.preview}
+          canCommit={canCommit}
+          busy={busy}
+          retrying={activeDraft.outcome?.kind === "awaiting"}
+          onCommit={() => void actions.commit()}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function createImportActions(options: {
+  model: PublicModel;
+  token: string;
+  tokenRef: React.MutableRefObject<string>;
+  draft: ImportDraftController;
+  readOnly: boolean;
+  canCommit: boolean;
+  setBusy: React.Dispatch<React.SetStateAction<"preview" | "commit" | null>>;
+  onUnauthorized?: (token: string) => void;
+  onComplete: () => void;
+}) {
+  const {
+    model,
+    token,
+    tokenRef,
+    draft,
+    readOnly,
+    canCommit,
+    setBusy,
+    onUnauthorized,
+    onComplete,
+  } = options;
+
+  function handleAuthError(error: unknown, callToken: string): boolean {
+    if (error instanceof ApiError && error.status === 401) {
+      onUnauthorized?.(callToken);
+      return true;
+    }
+    return false;
+  }
 
   async function readFile(file: File | undefined) {
-    if (!file) return;
+    if (!file || readOnly) return;
     if (file.type !== "text/csv" && !file.name.toLowerCase().endsWith(".csv")) {
-      setError(copy(model, "invalidFile"));
+      draft.setError(copy(model, "invalidFile"));
       return;
     }
     if (file.size > model.csv.maximumBytes) {
-      setError(nestedCopy(model, "importIssues", "payloadTooLarge"));
+      draft.setError(nestedCopy(model, "importIssues", "payloadTooLarge"));
       return;
     }
-    setError(null);
-    setOutcome(null);
-    setPreview(null);
-    setFileName(file.name);
-    setCsvText(await file.text());
+    draft.setError(null);
+    draft.setOutcome(null);
+    draft.setPreview(null);
+    draft.setFileName(file.name);
+    draft.setCsvText(await file.text());
   }
 
   async function showPreview() {
+    if (readOnly) return;
+    const callToken = token;
     setBusy("preview");
-    setError(null);
-    setOutcome(null);
+    draft.setError(null);
+    draft.setOutcome(null);
     try {
-      const nextPreview = await previewImport(model, csvText);
-      setPreview(nextPreview);
+      const nextPreview = await previewImport(model, callToken, draft.csvText);
+      if (tokenRef.current !== callToken) return;
+      draft.setPreview(nextPreview);
       if (nextPreview.invalidCount) {
-        setOutcome({
+        draft.setOutcome({
           kind: "needsCorrection",
           issues: nextPreview.invalidRows,
         });
       }
     } catch (requestError) {
-      setError(
+      if (tokenRef.current !== callToken) return;
+      if (handleAuthError(requestError, callToken)) return;
+      draft.setError(
         requestError instanceof ApiError
           ? requestError.message
           : copy(model, "previewFailure"),
@@ -85,39 +177,52 @@ export function ImportWorkflow({ model, onComplete }: ImportWorkflowProps) {
   }
 
   async function commit() {
-    if (!canCommit || !preview) return;
+    if (!canCommit || !draft.preview) return;
+    const callToken = token;
     setBusy("commit");
-    setError(null);
-    setOutcome((current) => (current?.kind === "awaiting" ? current : null));
-    const key = intent.keyFor(csvText);
+    draft.setError(null);
+    draft.setOutcome((cur) => (cur?.kind === "awaiting" ? cur : null));
+    const key = draft.intent.keyFor(draft.csvText);
     try {
-      const result = await commitImport(model, csvText, key);
-      intent.discard();
-      setOutcome({ kind: result.replayed ? "replayed" : "committed", result });
+      const result = await commitImport(model, callToken, draft.csvText, key);
+      if (tokenRef.current !== callToken) return;
+      draft.intent.discard();
+      draft.setOutcome({
+        kind: result.replayed ? "replayed" : "committed",
+        result,
+      });
       onComplete();
-      setPreview(null);
-      setCsvText("");
-      setFileName("");
+      draft.setPreview(null);
+      draft.setCsvText("");
+      draft.setFileName("");
     } catch (requestError) {
+      if (tokenRef.current !== callToken) return;
+      if (handleAuthError(requestError, callToken)) return;
       const failure = classifyCommitFailure(requestError);
       if (failure.discardKey) {
-        intent.discard();
-        setPreview(null);
+        draft.intent.discard();
+        draft.setPreview(null);
       }
-      setOutcome(failure.outcome);
+      draft.setOutcome(failure.outcome);
     } finally {
       setBusy(null);
     }
   }
 
   async function downloadCsvTemplate() {
+    const callToken = token;
     try {
-      const response = await downloadTemplate(model);
+      const response = await downloadTemplate(model, callToken);
+      if (tokenRef.current !== callToken) return;
+      if (response.status === 401) {
+        onUnauthorized?.(callToken);
+        return;
+      }
       if (!response.ok) throw new Error(copy(model, "previewFailure"));
-      const blob = await response.blob();
-      saveDownload(blob, model.csv.sampleFileName);
+      saveDownload(await response.blob(), model.csv.sampleFileName);
     } catch (requestError) {
-      setError(
+      if (tokenRef.current !== callToken) return;
+      draft.setError(
         requestError instanceof ApiError
           ? requestError.message
           : copy(model, "previewFailure"),
@@ -125,171 +230,7 @@ export function ImportWorkflow({ model, onComplete }: ImportWorkflowProps) {
     }
   }
 
-  return (
-    <div className="import-layout">
-      <section className="panel import-panel">
-        <div className="panel-heading-row">
-          <div>
-            <span className="section-kicker">{copy(model, "import")}</span>
-            <h2>{copy(model, "importDescription")}</h2>
-          </div>
-          <a
-            className="text-action"
-            href="#csv-template"
-            onClick={(event) => {
-              event.preventDefault();
-              void downloadCsvTemplate();
-            }}
-          >
-            <Download size={15} aria-hidden="true" />
-            {copy(model, "downloadTemplate")}
-          </a>
-        </div>
-        <label className="drop-zone" htmlFor="wealthtrack-csv">
-          <span className="drop-icon">
-            <FileUp size={21} aria-hidden="true" />
-          </span>
-          <strong>{fileName || copy(model, "dropFile")}</strong>
-          <small>
-            {copy(model, "chooseFile")} · {model.csv.maximumRows} ·{" "}
-            {Math.round(model.csv.maximumBytes / 1024)} KB
-          </small>
-          <input
-            id="wealthtrack-csv"
-            type="file"
-            accept=".csv,text/csv"
-            disabled={busy !== null}
-            onChange={(event) => void readFile(event.target.files?.[0])}
-          />
-        </label>
-        {error ? (
-          <p className="notice" role="status">
-            {error}
-          </p>
-        ) : null}
-        {csvText ? (
-          <p className="selected-file">
-            <FileUp size={14} aria-hidden="true" />
-            {copy(model, "selectedFile")}: {fileName}
-          </p>
-        ) : null}
-        <div className="import-actions">
-          <button
-            type="button"
-            className="button button-secondary"
-            onClick={() => {
-              intent.discard();
-              setCsvText("");
-              setFileName("");
-              setPreview(null);
-              setError(null);
-              setOutcome(null);
-            }}
-            disabled={!csvText || busy !== null}
-          >
-            <RotateCcw size={14} aria-hidden="true" />
-            {copy(model, "cancelImport")}
-          </button>
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={() => void showPreview()}
-            disabled={!csvText || busy !== null}
-          >
-            {busy === "preview" ? (
-              <LoaderCircle className="spin" size={15} aria-hidden="true" />
-            ) : (
-              <Upload size={15} aria-hidden="true" />
-            )}
-            {busy === "preview"
-              ? copy(model, "previewing")
-              : copy(model, "previewImport")}
-          </button>
-        </div>
-      </section>
-      {outcome ? (
-        <ImportOutcomePanel
-          model={model}
-          outcome={outcome}
-          headingRef={outcomeHeading}
-        />
-      ) : null}
-      {preview ? (
-        <ImportPreviewPanel
-          model={model}
-          preview={preview}
-          canCommit={canCommit}
-          busy={busy}
-          retrying={outcome?.kind === "awaiting"}
-          onCommit={() => void commit()}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function ImportPreviewPanel({
-  model,
-  preview,
-  canCommit,
-  busy,
-  retrying,
-  onCommit,
-}: {
-  model: PublicModel;
-  preview: ImportPreview;
-  canCommit: boolean;
-  busy: "preview" | "commit" | null;
-  retrying: boolean;
-  onCommit: () => void;
-}) {
-  return (
-    <section className="panel preview-panel" aria-labelledby="preview-title">
-      <div className="panel-heading-row">
-        <div>
-          <span className="section-kicker">{copy(model, "previewImport")}</span>
-          <h2 id="preview-title">{copy(model, "previewTitle")}</h2>
-          <p>{copy(model, "previewDescription")}</p>
-        </div>
-      </div>
-      <div className="preview-summary">
-        <div>
-          <span>{copy(model, "validRows")}</span>
-          <strong>{preview.validCount}</strong>
-        </div>
-        <div>
-          <span>{copy(model, "invalidRows")}</span>
-          <strong className={preview.invalidCount ? "is-negative" : ""}>
-            {preview.invalidCount}
-          </strong>
-        </div>
-        <div>
-          <span>{copy(model, "importTotal")}</span>
-          <strong>{formatMoney(model, preview.netAmountCents)}</strong>
-        </div>
-      </div>
-      {preview.invalidCount === 0 ? (
-        <p className="import-ready" role="status">
-          {copy(model, "previewSuccess")}
-        </p>
-      ) : null}
-      <button
-        type="button"
-        className="button button-primary"
-        disabled={!canCommit || busy !== null}
-        onClick={onCommit}
-      >
-        {busy === "commit" ? (
-          <LoaderCircle className="spin" size={15} aria-hidden="true" />
-        ) : (
-          <Upload size={15} aria-hidden="true" />
-        )}
-        {busy === "commit"
-          ? copy(model, "importing")
-          : copy(model, retrying ? "importRetry" : "confirmImport")}
-      </button>
-    </section>
-  );
+  return { readFile, showPreview, commit, downloadCsvTemplate };
 }
 
 function saveDownload(blob: Blob, fileName: string) {

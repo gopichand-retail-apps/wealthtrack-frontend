@@ -10,66 +10,109 @@ import { isMock } from "../config";
 import { getTransactions, ApiError } from "../lib/api";
 import { createTransactionsCsv } from "../lib/csv";
 import { copy } from "../lib/format";
-import type { PublicModel, ThemeMode, WorkspaceView } from "../lib/types";
+import type {
+  AccountSummary,
+  AuthSession,
+  PublicModel,
+  ThemeMode,
+  WorkspaceView,
+} from "../lib/types";
 import { useFinanceData } from "../components/FinanceData";
+import type { ImportDraftController } from "./useImportDraft";
 
-export function useFinanceWorkspace(model: PublicModel, offline: boolean) {
-  const filters = useFinanceFilters(model);
-  const [theme, setTheme] = useState(() => readThemePreference(model));
+export type FinanceFiltersController = ReturnType<typeof useFinanceFilters>;
+
+export interface WorkspaceControllerOptions {
+  model: PublicModel;
+  offline: boolean;
+  session: AuthSession;
+  filters: FinanceFiltersController;
+  importDraft: ImportDraftController;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  onUnauthorized: (token: string) => void;
+  onSignOut: () => void;
+}
+
+export function useFinanceWorkspace(options: WorkspaceControllerOptions) {
+  const {
+    model,
+    offline,
+    session,
+    filters,
+    importDraft,
+    theme,
+    onToggleTheme,
+    onUnauthorized,
+    onSignOut,
+  } = options;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const wasOffline = useRef(offline);
-  const query = useFinanceData(
+  const tokenRef = useRef(session.token);
+  useEffect(() => {
+    tokenRef.current = session.token;
+  }, [session.token]);
+
+  const query = useFinanceData({
     model,
-    filters.period.days,
-    {
+    token: session.token,
+    days: filters.period.days,
+    filters: {
       category: filters.category || undefined,
       accountId: filters.accountId || undefined,
       search: filters.search || undefined,
     },
-    filters.revision,
-  );
-  useEffect(() => {
-    window.localStorage.setItem(model.app.themeStorageKey, theme);
-  }, [model.app.themeStorageKey, theme]);
+    revision: filters.revision,
+    onUnauthorized,
+  });
+
   useEffect(
     () => refreshAfterReconnect(offline, wasOffline, filters.setRevision),
     [offline, filters.setRevision],
   );
+
   const exportCurrentTransactions = useTransactionExport({
     model,
+    token: session.token,
+    tokenRef,
     days: filters.period.days,
     category: filters.category,
     accountId: filters.accountId,
+    accounts: query.snapshot?.accounts ?? [],
     setNotice,
+    onUnauthorized,
   });
+
   const refresh = () => filters.setRevision((value) => value + 1);
-  const toggleTheme = () =>
-    setTheme((value) => (value === "light" ? "dark" : "light"));
   const toggleNavigation = () => setMobileOpen((open) => !open);
   const openImport = () => filters.setActiveView("import");
 
   return {
     model,
-    isMockMode: isMock ? "mock" : "live",
+    me: session.me,
+    token: session.token,
+    importDraft,
+    isMockMode: (isMock ? "mock" : "live") as "mock" | "live",
     offline,
     query,
     ...filters,
     theme,
-    setTheme,
     mobileOpen,
     setMobileOpen,
-    toggleTheme,
+    toggleTheme: onToggleTheme,
     toggleNavigation,
     refresh,
     openImport,
+    onUnauthorized,
+    onSignOut,
     notice,
     exportCurrentTransactions,
     pageDescription: copy(model, `${filters.activeView}Description`),
   };
 }
 
-function useFinanceFilters(model: PublicModel) {
+export function useFinanceFilters(model: PublicModel) {
   const defaultPeriod =
     model.periods.find(
       (period) => period.id === model.filters.defaultPeriodId,
@@ -84,6 +127,13 @@ function useFinanceFilters(model: PublicModel) {
   const [revision, setRevision] = useState(0);
   const period =
     model.periods.find((item) => item.id === periodId) ?? defaultPeriod;
+  const reset = () => {
+    setActiveView("overview");
+    setPeriodId(defaultPeriod.id);
+    setCategory("");
+    setAccountId("");
+    setSearch("");
+  };
   return {
     activeView,
     setActiveView,
@@ -98,6 +148,7 @@ function useFinanceFilters(model: PublicModel) {
     setSearch,
     revision,
     setRevision,
+    reset,
   };
 }
 
@@ -112,30 +163,45 @@ function refreshAfterReconnect(
   previousOffline.current = offline;
 }
 
-function useTransactionExport({
-  model,
-  days,
-  category,
-  accountId,
-  setNotice,
-}: {
+function useTransactionExport(options: {
   model: PublicModel;
+  token: string;
+  tokenRef: MutableRefObject<string | null>;
   days: number;
   category: string;
   accountId: string;
-  setNotice: React.Dispatch<React.SetStateAction<string | null>>;
+  accounts: AccountSummary[];
+  setNotice: Dispatch<SetStateAction<string | null>>;
+  onUnauthorized: (token: string) => void;
 }) {
+  const {
+    model,
+    token,
+    tokenRef,
+    days,
+    category,
+    accountId,
+    accounts,
+    setNotice,
+    onUnauthorized,
+  } = options;
   return async function exportCurrentTransactions() {
     try {
-      const transactions = await getTransactions(model, {
+      const transactions = await getTransactions(model, token, {
         days,
         category: category || undefined,
         accountId: accountId || undefined,
         limit: 500,
       });
-      downloadTransactions(model, transactions);
+      if (tokenRef.current !== token) return;
+      downloadTransactions(model, transactions, accounts);
       setNotice(copy(model, "exportReady"));
     } catch (error) {
+      if (tokenRef.current !== token) return;
+      if (error instanceof ApiError && error.status === 401) {
+        onUnauthorized(token);
+        return;
+      }
       setNotice(
         error instanceof ApiError
           ? error.message
@@ -148,8 +214,9 @@ function useTransactionExport({
 function downloadTransactions(
   model: PublicModel,
   transactions: Parameters<typeof createTransactionsCsv>[1],
+  accounts: AccountSummary[],
 ) {
-  const csv = createTransactionsCsv(model, transactions);
+  const csv = createTransactionsCsv(model, transactions, accounts);
   const url = URL.createObjectURL(
     new Blob([csv], { type: "text/csv;charset=utf-8" }),
   );
@@ -160,7 +227,7 @@ function downloadTransactions(
   URL.revokeObjectURL(url);
 }
 
-function readThemePreference(model: PublicModel): ThemeMode {
+export function readThemePreference(model: PublicModel): ThemeMode {
   const preference = window.localStorage.getItem(model.app.themeStorageKey);
   return preference === "dark" || preference === "light"
     ? preference

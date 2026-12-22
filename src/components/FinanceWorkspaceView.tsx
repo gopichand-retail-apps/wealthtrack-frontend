@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { RefreshCw, WifiOff } from "lucide-react";
 import {
   FinancePageHeading,
@@ -13,8 +14,10 @@ type FinanceWorkspaceController = ReturnType<typeof useFinanceWorkspace>;
 
 export function FinanceWorkspaceView({
   controller,
+  fallbackBanner,
 }: {
   controller: FinanceWorkspaceController;
+  fallbackBanner?: ReactNode;
 }) {
   return (
     <div
@@ -24,6 +27,7 @@ export function FinanceWorkspaceView({
     >
       <FinanceSidebar
         model={controller.model}
+        me={controller.me}
         activeView={controller.activeView}
         mobileOpen={controller.mobileOpen}
         onNavigate={(view) => {
@@ -35,6 +39,7 @@ export function FinanceWorkspaceView({
       <main className="finance-main">
         <FinanceTopbar
           model={controller.model}
+          me={controller.me}
           activeView={controller.activeView}
           connected={!controller.offline && controller.query.snapshot !== null}
           offline={controller.offline}
@@ -42,16 +47,19 @@ export function FinanceWorkspaceView({
           mobileOpen={controller.mobileOpen}
           onToggleTheme={controller.toggleTheme}
           onToggleNavigation={controller.toggleNavigation}
+          onSignOut={controller.onSignOut}
         />
         <section className="finance-content">
           <FinancePageHeading
             model={controller.model}
+            me={controller.me}
             activeView={controller.activeView}
             description={controller.pageDescription}
             onRefresh={controller.refresh}
             onExport={() => void controller.exportCurrentTransactions()}
             onImport={controller.openImport}
           />
+          {fallbackBanner}
           {controller.offline ? (
             <div className="offline-notice" role="status">
               <WifiOff size={17} aria-hidden="true" />
@@ -88,6 +96,9 @@ export function FinanceWorkspaceView({
           >
             <FinanceView
               model={controller.model}
+              token={controller.token}
+              role={controller.me.role}
+              importDraft={controller.importDraft}
               view={controller.activeView}
               snapshot={controller.query.snapshot}
               loading={controller.query.loading}
@@ -99,6 +110,7 @@ export function FinanceWorkspaceView({
               onCategory={controller.setCategory}
               onAccount={controller.setAccountId}
               onRetry={controller.refresh}
+              onUnauthorized={controller.onUnauthorized}
               onImportComplete={controller.refresh}
             />
           </section>

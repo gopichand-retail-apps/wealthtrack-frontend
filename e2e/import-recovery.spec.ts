@@ -10,9 +10,38 @@ const today = new Date().toISOString().slice(0, 10);
 const validCsv = `${csvHeader}\n${today},Recovery groceries,groceries,checking,-12.34,USD`;
 const invalidCsv = `${csvHeader}\n${today},Bad amount,dining,checking,3.456,USD`;
 
-async function importedRowCount(page: Page) {
+function demoPassphrase(): string {
+  const value = process.env.WEALTHTRACK_DEMO_PASSPHRASE;
+  if (!value) {
+    throw new Error("WEALTHTRACK_DEMO_PASSPHRASE must be set to run E2E.");
+  }
+  return value;
+}
+
+async function apiToken(page: Page, profileId = "a-planner"): Promise<string> {
+  const response = await page.request.post(`${apiBaseUrl}/session`, {
+    data: { profileId, passphrase: demoPassphrase() },
+  });
+  expect(response.status()).toBe(201);
+  return ((await response.json()) as { data: { token: string } }).data.token;
+}
+
+async function signInUi(page: Page, profileId = "a-planner") {
+  await expect(
+    page.getByRole("heading", { name: "Sign in to a household", level: 1 }),
+  ).toBeVisible();
+  await page.getByLabel("Profile").selectOption(profileId);
+  await page.getByLabel("Passphrase").fill(demoPassphrase());
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Overview", level: 1 }),
+  ).toBeVisible();
+}
+
+async function importedRowCount(page: Page, token: string) {
   const response = await page.request.get(
     `${apiBaseUrl}/transactions?days=30&limit=500`,
+    { headers: { Authorization: `Bearer ${token}` } },
   );
   const body = (await response.json()) as { data: Array<{ source: string }> };
   return body.data.filter((row) => row.source === "csv").length;
@@ -85,19 +114,14 @@ test.beforeEach(async ({ page }) => {
     await route.fulfill({ response, json: model });
   });
   await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: "Overview", level: 1 }),
-  ).toBeVisible();
-  await expect(page.locator(".finance-shell")).toHaveAttribute(
-    "data-mode",
-    expectedDataMode,
-  );
 });
 
 test("a lost reply is recovered: same key, replayed batch, rows added once", async ({
   page,
 }) => {
-  const before = await importedRowCount(page);
+  await signInUi(page);
+  const token = await apiToken(page);
+  const before = await importedRowCount(page, token);
   const { keys, requestIds } = await watchCommits(page, "reply-lost");
   await openImport(page);
   await chooseFile(page, validCsv);
@@ -108,7 +132,7 @@ test("a lost reply is recovered: same key, replayed batch, rows added once", asy
     name: "Waiting for confirmation",
   });
   await expect(awaiting).toBeFocused();
-  expect(await importedRowCount(page)).toBe(before + 1);
+  expect(await importedRowCount(page, token)).toBe(before + 1);
 
   await page.getByRole("button", { name: "Retry import" }).click();
   await expect(
@@ -119,7 +143,7 @@ test("a lost reply is recovered: same key, replayed batch, rows added once", asy
     page.getByRole("heading", { name: "Import confirmed" }),
   ).toHaveCount(0);
 
-  expect(await importedRowCount(page)).toBe(before + 1);
+  expect(await importedRowCount(page, token)).toBe(before + 1);
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBeTruthy();
   expect(keys[1]).toBe(keys[0]);
@@ -129,7 +153,9 @@ test("a lost reply is recovered: same key, replayed batch, rows added once", asy
 test("a request that never arrived is retried with the same key and committed", async ({
   page,
 }) => {
-  const before = await importedRowCount(page);
+  await signInUi(page);
+  const token = await apiToken(page);
+  const before = await importedRowCount(page, token);
   const { keys } = await watchCommits(page, "request-lost");
   await openImport(page);
   await chooseFile(page, validCsv);
@@ -138,25 +164,29 @@ test("a request that never arrived is retried with the same key and committed", 
   await expect(
     page.getByRole("heading", { name: "Waiting for confirmation" }),
   ).toBeFocused();
-  expect(await importedRowCount(page)).toBe(before);
+  expect(await importedRowCount(page, token)).toBe(before);
 
   await page.getByRole("button", { name: "Retry import" }).click();
   await expect(
     page.getByRole("heading", { name: "Import confirmed" }),
   ).toBeFocused();
 
-  expect(await importedRowCount(page)).toBe(before + 1);
+  expect(await importedRowCount(page, token)).toBe(before + 1);
   expect(keys[1]).toBe(keys[0]);
 });
 
 test("a reused key with different content is rejected by the API and writes nothing", async ({
   page,
 }) => {
-  const headers = { "Idempotency-Key": "playwright-conflict-import" };
+  const token = await apiToken(page);
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    "Idempotency-Key": "playwright-conflict-import",
+  };
   const post = (csvText: string) =>
     page.request.post(`${apiBaseUrl}/imports`, { headers, data: { csvText } });
   const first = await post(validCsv);
-  const countAfterFirst = await importedRowCount(page);
+  const countAfterFirst = await importedRowCount(page, token);
   const changed = await post(validCsv.replace("-12.34", "-99.99"));
   const replay = await post(validCsv);
 
@@ -168,14 +198,33 @@ test("a reused key with different content is rejected by the API and writes noth
   expect(body.error.code).toBe("IDEMPOTENCY_KEY_REUSED");
   expect(body.error.message).toContain("different file");
   expect(replay.status()).toBe(200);
-  expect(await importedRowCount(page)).toBe(countAfterFirst);
+  expect(await importedRowCount(page, token)).toBe(countAfterFirst);
 });
 
-test("keyboard-only at 320 px: fix the rows, then confirm the import", async ({
+test("keyboard-only at 320 px: sign in, fix the rows, then confirm the import", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 800 });
-  const before = await importedRowCount(page);
+  const profile = page.getByLabel("Profile");
+  await expect(profile).toBeVisible();
+  expect(await noHorizontalOverflow(page)).toBe(true);
+  await profile.focus();
+  await page.keyboard.press("ArrowDown"); // move from a-owner to a-planner
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Passphrase")).toBeFocused();
+  await page.keyboard.type(demoPassphrase());
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Overview", level: 1 }),
+  ).toBeVisible();
+  await expect(page.locator(".finance-shell")).toHaveAttribute(
+    "data-mode",
+    expectedDataMode,
+  );
+  expect(await noHorizontalOverflow(page)).toBe(true);
+
+  const token = await apiToken(page);
+  const before = await importedRowCount(page, token);
   await openImport(page);
 
   await chooseFile(page, invalidCsv);
@@ -203,7 +252,7 @@ test("keyboard-only at 320 px: fix the rows, then confirm the import", async ({
     page.getByRole("heading", { name: "Import confirmed" }),
   ).toBeFocused();
   expect(await noHorizontalOverflow(page)).toBe(true);
-  expect(await importedRowCount(page)).toBe(before + 1);
+  expect(await importedRowCount(page, token)).toBe(before + 1);
 });
 
 for (const width of [320, 390, 768, 1280]) {
@@ -211,6 +260,7 @@ for (const width of [320, 390, 768, 1280]) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
+    await signInUi(page);
     await watchCommits(page, "reply-lost");
     await openImport(page);
 

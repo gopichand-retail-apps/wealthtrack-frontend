@@ -1,6 +1,6 @@
 # WealthTrack Frontend Architecture
 
-Maintained in this independent Git repository at **docs/architecture.md**. Updated **2026-11-09**. The guide covers the implemented stack, interfaces, data model, operational limits, and release requirements.
+Maintained in this independent Git repository at **docs/architecture.md**. Updated **2026-12-06**. The guide covers the implemented stack, interfaces, data model, operational limits, and release requirements.
 
 ## Contents
 
@@ -45,16 +45,16 @@ The browser must not grant roles or confirm prices, balances, payments, stock, o
 
 ### C4 system context
 
-The only current actor is a local synthetic-data planner. The profile name and role shown by the UI are presentation copy, not an authenticated identity.
+The active actors are authenticated synthetic household members across two demo households (`household-a` and `household-b`) with roles `owner`, `planner`, and read-only `viewer`.
 
 ```mermaid
 flowchart LR
-  planner([Local synthetic-data planner])
+  member([Synthetic household member])
   system[WealthTrack local finance workspace]
-  planner -->|Review synthetic household data| system
+  member -->|Sign in with profile passphrase & review/import household finances| system
 ```
 
-No bank, payment, or identity provider is connected.
+No bank or external identity provider is connected.
 
 ### C4 container view
 
@@ -104,15 +104,18 @@ The source map follows the existing framework directories and test placement.
 UI entry and interaction owners:
 
 - [src/App.tsx](../src/App.tsx)
+- [src/components/SignInView.tsx](../src/components/SignInView.tsx)
 - [src/components/FinanceChrome.tsx](../src/components/FinanceChrome.tsx)
 - [src/components/FinanceView.tsx](../src/components/FinanceView.tsx)
 - [src/components/FinanceWorkspace.tsx](../src/components/FinanceWorkspace.tsx)
 - [src/components/FinanceWorkspaceView.tsx](../src/components/FinanceWorkspaceView.tsx)
 - [src/components/OverviewView.tsx](../src/components/OverviewView.tsx)
+- [src/components/FinanceCharts.tsx](../src/components/FinanceCharts.tsx) renders both Overview charts in a shared Recharts chunk. `React.lazy` requests the chunk when the Overview has finance data. Metric cards, account balances, and navigation render while reserved chart areas show a loading status. If the chart module fails to load, the affected panel shows an error and the rest of the workspace remains usable.
 - [src/components/PlansView.tsx](../src/components/PlansView.tsx)
 - [src/components/TransactionsView.tsx](../src/components/TransactionsView.tsx)
 - [src/components/WealthTrackApp.tsx](../src/components/WealthTrackApp.tsx)
 - [src/hooks/useFinanceWorkspace.ts](../src/hooks/useFinanceWorkspace.ts)
+- [src/hooks/useImportDraft.ts](../src/hooks/useImportDraft.ts)
 
 The active model is [public/wealthtrack-model.json](../public/wealthtrack-model.json). Preserve existing loading, empty, validation, permission, success, and failure states; model text does not provide server identity. This is a web SPA; the current source owns view/tab selection and component lifecycle. The Vercel rewrite is hosting configuration, not an additional UI router. Follow the authored source for request cancellation, retry, focus cleanup, and local preference behavior; do not infer an offline queue where none exists.
 
@@ -120,27 +123,31 @@ The active model is [public/wealthtrack-model.json](../public/wealthtrack-model.
 
 ### Primary user flows
 
-The role in every current flow is the unauthenticated local synthetic-data planner. Preconditions and recovery paths are listed per scenario. No flow implies bank connectivity or financial advice.
+The active roles are `owner`, `planner`, and read-only `viewer` assigned to synthetic household profiles (`GET /profiles` returns public metadata; `POST /session` returns an in-memory bearer token). Preconditions and recovery paths are listed per scenario. No flow implies bank connectivity or financial advice.
 
-#### 1. Open the workspace
+#### 1. Authenticate and open the workspace
 
 ```mermaid
 sequenceDiagram
-  actor Planner
+  actor Member
   participant UI as Frontend
   participant Model as Public model
   participant API as Finance API
   participant DB as SQLite
-  Planner->>UI: Open local workspace
+  Member->>UI: Open local workspace
   UI->>Model: GET wealthtrack-model.json
-  UI->>API: GET health, summary, accounts, transactions, budgets, goals, bills
-  API->>DB: Read seeded and imported records
-  DB-->>API: Synthetic aggregates and rows
+  UI->>API: GET /profiles
+  Member->>UI: Select profile and enter passphrase
+  UI->>API: POST /session
+  API-->>UI: In-memory bearer token + profile
+  UI->>API: GET /me, /health, /summary, /accounts, /transactions, /budgets, /goals, /bills
+  API->>DB: Read records scoped by session household_id
+  DB-->>API: Household-scoped aggregates and rows
   API-->>UI: Validated data envelopes
-  UI-->>Planner: Render overview and service state
+  UI-->>Member: Render overview with signed-in identity
 ```
 
-**Precondition:** both loopback services are running. **Success:** model and summary load. **Failure/recovery:** model failure shows the boot error; API failure shows a retry action. **Authorization/telemetry:** no identity check exists; request IDs and route/status/duration are logged without payloads.
+**Precondition:** both loopback services are running and `WEALTHTRACK_DEMO_PASSPHRASE` seeded demo profiles. **Success:** model, profiles, sign-in, `/me`, and household summary load. **Failure/recovery:** unseeded `/profiles` renders setup command hints; `401` returns to sign-in preserving filters and preview drafts while clearing `accountId` when switching households; sign-out revokes the token and discards pending import keys. **Authorization/telemetry:** bearer tokens stay in memory only; request IDs and route/status/duration are logged without payloads or secrets.
 
 #### 2. Review cash flow
 
@@ -170,7 +177,7 @@ flowchart LR
   UI --> Planner[Filtered table or empty state]
 ```
 
-**Precondition:** accounts and transaction data are loaded. **Success:** filters update the table. **Failure/recovery:** invalid category/account is rejected by the API; clear or change filters and retry. There is no per-user ownership scope yet.
+**Precondition:** accounts and transaction data are loaded. **Success:** filters update the table within the signed-in household. **Failure/recovery:** invalid category or unknown/cross-household account is rejected (`400`/`404`); `accountId` resets automatically on household switch while keeping other filters across `401` re-authentication.
 
 #### 4. Download the CSV template
 
@@ -370,35 +377,26 @@ The versioned API is described in [OpenAPI](https://github.com/gopichand-retail-
 
 The API validates configured origins, request size, reporting periods, transaction filters, CSV header order, row count, date, amount precision/sign, currency, category, and account. Preview performs no writes. Commit requires an `Idempotency-Key`; SQLite inserts validated rows, the import batch, and a safe aggregate event in one transaction. Replays return the original batch without duplicate rows. Requests emit structured completion logs with request/trace IDs, route template, method, status, duration, and safe error code; payloads and transaction details are not logged. `WEALTHTRACK_ALLOWED_ORIGINS` accepts a comma-separated list of explicit URL origins for isolated test environments; the content-model list is the default.
 
-The frontend also exports up to 500 transactions through the bounded API query. It quotes and escapes every CSV cell, prefixes formula-like text with an apostrophe, and formats signed amount values from integer cents without changing their precision or sign. This local export has no user ownership scope because authentication is not implemented.
+The frontend also exports up to 500 transactions scoped to the signed-in household through the bounded API query using the active bearer token.
 
 ### API and Authorization Matrix
 
-The only current actor is an unauthenticated local household planner. The
-configured `Origin` allowlist controls browser origins, but CORS is not
-authentication. Every local caller can access the same synthetic household
-dataset. There are no users, owner IDs, roles, or catalog-editor routes.
+Every data/import call attaches `Authorization: Bearer <token>` held in React memory only. `viewer` profiles get a read-only notice on the Import screen and cannot submit `POST /imports/preview` or `POST /imports` (`403 FORBIDDEN` enforced by the API).
 
-| Route                                                                        | Authorization                                                                                | Data ownership/change                                                                                           | Expected failure                                                                                                              |
-| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                                                                | No identity; loopback-only process.                                                          | Readiness only; no domain write.                                                                                | Safe internal error if SQLite is unavailable.                                                                                 |
-| `GET /accounts`, `/summary`, `/transactions`, `/budgets`, `/goals`, `/bills` | No identity or household filter. Period/category/account/filter values are server-validated. | Reads API-owned synthetic SQLite data.                                                                          | `INVALID_PERIOD`, `INVALID_FILTER`, `INVALID_CATEGORY`, `ACCOUNT_NOT_FOUND`, `RATE_LIMITED`, or safe `INTERNAL_ERROR`.        |
-| `GET /imports/template`                                                      | No identity; local origin allowlist if `Origin` is present.                                  | No database read/write; downloads model-configured synthetic examples.                                          | `ORIGIN_NOT_ALLOWED`, `RATE_LIMITED`, or safe error.                                                                          |
-| `POST /imports/preview`                                                      | No identity; bounded strict JSON body and CSV validation.                                    | Reads model/known accounts; never writes.                                                                       | `INVALID_JSON`, `PAYLOAD_TOO_LARGE`, row-level validation issues, or safe API error.                                          |
-| `POST /imports`                                                              | No identity; requires syntactically valid `Idempotency-Key` and strict bounded body.         | Validates ownership-independent synthetic rows, then atomically writes rows, import batch, and aggregate event. | `IDEMPOTENCY_KEY_REQUIRED`, `INVALID_CSV`, `RATE_LIMITED`, or safe API error. Same-key retries replay without duplicate rows. |
-
-Unknown routes return `NOT_FOUND`; the API does not expose a caller-supplied
-profile or role.
+| Route / Client Flow                                                          | UI / Session Behavior                                                              | API Enforcement                                                                              |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `GET /profiles`, `POST /session`                                             | Lists synthetic profiles (`[]` renders configuration hint); stores token in memory | `scrypt` verify (`N=2^15`), 32-byte token (SHA-256 stored), 429 throttles                    |
+| `DELETE /session`, `GET /me`                                                 | Header shows `displayName · role · householdName`; sign-out clears keys & filters  | Revokes in-memory digest or returns server-verified subject                                  |
+| `GET /summary`, `/accounts`, `/transactions`, `/budgets`, `/goals`, `/bills` | Fetches with bearer token; `401` returns to sign-in keeping draft/filters          | Scoped strictly to `session.householdId` (`401` on expired/invalid token)                    |
+| `POST /imports/preview`, `POST /imports`, `/imports/template`                | `viewer` sees read-only UI; stale-session responses ignored via `tokenRef`         | `owner`/`planner` only for preview & commit (`403` for `viewer`), household-scoped idempotency |
 
 ## 8. Security, privacy, and egress
 
-Current release limitation: **No sign-in, household ownership, or bank integration. Use synthetic CSVs only; formatting, bundle, identity, persistence, and import isolation work remain.**
+Implemented boundary: **Requires an in-memory bearer session scoped to the signed-in household and role. No tokens or import keys are written to `localStorage`/`sessionStorage`; sign-out revokes the server token and discards any pending `Idempotency-Key`. On `401`, prepared import drafts/filters survive for re-authentication without bypassing API permission checks; `accountId` clears when signing into another household.**
 
 ### Authorization, observability, and limitations
 
-There is one local synthetic-data persona and no authenticated principal. The API currently serves the same synthetic household data to every local caller; this is a blocker before any multi-user or external deployment. The API binds to loopback and checks configured browser origins, but CORS does not protect API authorization. Operational logs include request ID, trace ID, route, method, status, duration, and outcome; there is no metrics collector or audit viewer.the relevant configuration or validation section in this guide for threat boundaries and remaining controls.
-
-Keep private credentials out of public models, browser bundles, logs, URLs, and source archives. No additional runtime network destination or external service is configured. Keep logs limited to the source-defined request/trace and safe aggregate fields. Backups, retention, deletion, and real-user ownership need explicit product/operations decisions before external exposure.
+Local browser state never grants server permissions: all household isolation and `owner`/`planner`/`viewer` write rules are enforced on the API. Do not treat the local loopback demo or seeded profiles as an internet-facing identity system or real financial integration. Keep private credentials out of public models, browser bundles, logs, URLs, and source archives. No external runtime network destination is configured.
 
 ## 9. Design, accessibility, and platform adapters
 
@@ -450,84 +448,22 @@ CI configuration is listed in section 3. Run the configured checks before mergin
   409 instead of a silent replay.
 - New seed rows use `INSERT OR IGNORE`; this does not migrate changed seed data
   into an existing SQLite file. There is no versioned schema migration system.
-- The browser persists only the non-sensitive theme preference. No account,
-  transaction, CSV, balance, or identity state is kept in localStorage.
+- The browser persists only the non-sensitive theme preference. Account records, balances, passphrases, bearer tokens, and import idempotency keys remain strictly in memory and are cleared on sign-out or reload.
 
 The two Git repositories remain separate. Each owns one maintained README and this repository-local architecture guide. Shared application behavior may be described here for contract context, but implementation changes belong to the owning source module.
 
 ## 12. Requirements traceability
 
-| Capability                      | Acceptance                                                        | Owner/path                         | Current status                                                | Evidence                               | Risk                                                                                                                                                        |
-| ------------------------------- | ----------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Repository-local architecture   | Guide available in this checkout and linked from README           | docs/architecture.md; README.md    | Documented and validated                                      | File, link, and diagram checks         | Keep documentation consistent with source changes                                                                                                           |
-| UI composition and API boundary | Preserve existing workflows and failure states                    | src/main.tsx and source map        | Implemented; application verification limits are listed below | Current source and existing app design | No sign-in, household ownership, or bank integration. Use synthetic CSVs only; formatting, bundle, identity, persistence, and import isolation work remain. |
-| Public deployment               | Verified identity, data durability, recovery, and hosted behavior | Existing deployment/API boundaries | Needs separate hardening/verification                         | No new hosted evidence                 | Local checks do not establish production readiness                                                                                                          |
+| Capability                            | Acceptance                                                                 | Owner/path                                                   | Current status                   | Evidence                                              | Risk                                                 |
+| ------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------- | ----------------------------------------------------- | ---------------------------------------------------- |
+| Repository-local architecture         | Guide available in this checkout and linked from README                    | docs/architecture.md; README.md                              | Documented and validated         | File, link, and diagram checks                        | Keep documentation consistent with source changes    |
+| `WT-01` Household sign-in & isolation | In-memory bearer session, `/me` header, 401/sign-out safety, viewer notice | `src/components/SignInView.tsx`, `WealthTrackApp.tsx`, hooks | Implemented and verified         | `HouseholdSession.test.tsx`, `household-auth.spec.ts` | Loopback synthetic workflows only; reload signs out  |
+| `WT-R3` Bundled model fallback        | Failed/invalid live model fetch recovers via bundled `wealthtrack-model.json` + polite banner & Retry | `src/components/WealthTrackApp.tsx`, `src/lib/api.ts`        | Implemented and verified         | `ModelRecovery.test.tsx`, `schemas.test.ts`           | Keep bundled copy in sync with model schema          |
+| Public deployment                     | Verified identity at scale, TLS, data durability, and hosted behavior      | Existing deployment/API boundaries                           | Out of scope for local prototype | No new hosted evidence                                | Local checks do not establish production readiness   |
 
 ## 13. Dated verification and limitations
 
-Last documentation review: **2026-11-09**. The checks below distinguish documentation validation from application and deployment testing.
-
-- Repository-local guide, README link, source-path references, section/contents anchors, and Mermaid syntax: passed documentation validation.
-- New application tests/builds, coverage, dependency audits, browser/device accessibility/performance, hosted CI, and Vercel deployment: **not rerun for the documentation updates**.
-- Frontend production builds passed on 2026-11-09 with Node 24.15.0. Build success does not establish that all application quality gates pass.
-- Outstanding baseline limit: No sign-in, household ownership, or bank integration. Use synthetic CSVs only; formatting, bundle, identity, persistence, and import isolation work remain.
-
-The baseline results below record earlier validation. Re-run the listed commands against the current revision before release.
-
-Previously recorded application verification:
-
-### Verification and Known Gaps
-
-Start `wealthtrack-backend` with `npm start` and `wealthtrack-frontend` with
-`npm run dev` in separate terminals. The API binds to `127.0.0.1:5902`; the UI
-binds to `127.0.0.1:5901`. Use only the synthetic model and a local SQLite
-database.
-
-Backend checks: `npm run format:check`, `npm run lint`, `npm run check`,
-`npm test`, `npm run test:cov`, and `npm audit`. Frontend checks:
-`npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run test:unit`,
-`npm run test:cov`, `npm audit`, `npm run test:e2e`, and
-`VITE_IS_MOCK=false npm run test:e2e`. Unit/API tests use synthetic fixtures
-and in-memory SQLite. Playwright builds into ignored
-`node_modules/.cache/wealthtrack-e2e`, runs on ports 5903/5904, and uses an
-in-memory API database with a test-only request limit. The E2E runner does not
-reuse standard services or the default SQLite file.
-
-Coverage gates require >=90% for statements, branches, functions, and lines.
-Frontend coverage excludes only `src/main.tsx`, the Vite root mounting
-bootstrap. Backend coverage excludes only `src/main.mjs`, the process startup
-and signal-handling wrapper. E2E verifies both entrypoints and exercises the
-main data workflows.
-
-Known gaps remain identity/household ownership, versioned schema migrations
-and seed updates, database encryption at rest, production PostgreSQL,
-distributed rate limiting, manual accessibility review, and measured
-Core Web Vitals. Do not treat the local prototype or the isolated live-selection
-tests as production/financial-institution integration.
-
-### Verification and Known Gaps
-
-Start the backend from `wealthtrack-backend` with `npm start` and the UI from
-`wealthtrack-frontend` with `npm run dev`. These standard services bind to
-`127.0.0.1:5902` and `127.0.0.1:5901`. Use only synthetic data.
-
-Backend verification: `npm run format:check`, `npm run lint`, `npm run check`,
-`npm test`, `npm run test:cov`, and `npm audit`. Frontend verification:
-`npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run test:unit`,
-`npm run test:cov`, `npm audit`, and both `npm run test:e2e` and
-`VITE_IS_MOCK=false npm run test:e2e`. Unit tests use in-memory SQLite. E2E
-builds into ignored `node_modules/.cache/wealthtrack-e2e`, runs on ports
-5903/5904 with in-memory SQLite and a test-only request limit, and never
-reuses the standard services or database. The live-selection E2E target is the
-isolated test API, not a financial institution or production database.
-
-Coverage gates require >=90% for statements, branches, functions, and lines.
-Frontend coverage excludes only `src/main.tsx`, the Vite root mounting
-bootstrap; E2E exercises the application startup. Backend coverage excludes
-only `src/main.mjs`, the process startup/signals wrapper; E2E exercises that
-entrypoint. Remaining unverified items include hosted PostgreSQL migration,
-identity/ownership, formal SAST/secret-history scans, manual WCAG review, and
-measured Core Web Vitals/performance budgets.
+Last documentation review: **2026-12-06**. Verification results across unit tests, coverage, mock E2E, and live-API E2E runs are recorded in `portfolio-modernization/apps/wealthtrack/STAGE-B-EVIDENCE.md`. Remaining out-of-scope items include at-rest storage encryption, bank connectivity, self-service account registration, manual WCAG review, and hosted deployment checks.
 
 ## 14. Extension rules and companion repository
 

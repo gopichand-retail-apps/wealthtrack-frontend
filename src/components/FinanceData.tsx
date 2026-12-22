@@ -30,17 +30,24 @@ export interface FinanceSnapshot {
 
 export interface FinanceQueryResult {
   key: string;
+  token: string;
   snapshot?: FinanceSnapshot;
   error?: string;
 }
 
-export function useFinanceData(
-  model: PublicModel,
-  days: number,
-  filters: { category?: string; accountId?: string; search?: string },
-  revision: number,
-) {
-  const requestKey = `${days}:${filters.category ?? ""}:${filters.accountId ?? ""}:${filters.search ?? ""}:${revision}`;
+export interface FinanceDataOptions {
+  model: PublicModel;
+  token: string;
+  days: number;
+  filters: { category?: string; accountId?: string; search?: string };
+  revision: number;
+  onUnauthorized?: (token: string) => void;
+}
+
+export function useFinanceData(options: FinanceDataOptions) {
+  const { model, token, days, filters, revision, onUnauthorized } = options;
+  const filterKey = `${filters.category ?? ""}:${filters.accountId ?? ""}:${filters.search ?? ""}`;
+  const requestKey = `${token}:${days}:${filterKey}:${revision}`;
   const [result, setResult] = useState<FinanceQueryResult | null>(null);
 
   useEffect(() => {
@@ -53,16 +60,17 @@ export function useFinanceData(
     };
     void Promise.all([
       getHealth(model, controller.signal),
-      getSummary(model, days, controller.signal),
-      getTransactions(model, requestFilters, controller.signal),
-      getBudgets(model, controller.signal),
-      getGoals(model, controller.signal),
-      getBills(model, controller.signal),
+      getSummary(model, token, days, controller.signal),
+      getTransactions(model, token, requestFilters, controller.signal),
+      getBudgets(model, token, controller.signal),
+      getGoals(model, token, controller.signal),
+      getBills(model, token, controller.signal),
     ])
       .then(([, summary, transactions, budgets, goals, bills]) => {
         if (controller.signal.aborted) return;
         setResult({
           key: requestKey,
+          token,
           snapshot: {
             summary,
             accounts: summary.accounts,
@@ -75,8 +83,13 @@ export function useFinanceData(
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 401) {
+          onUnauthorized?.(token);
+          return;
+        }
         setResult({
           key: requestKey,
+          token,
           error:
             error instanceof ApiError
               ? error.message
@@ -86,17 +99,20 @@ export function useFinanceData(
     return () => controller.abort();
   }, [
     model,
+    token,
     days,
     filters.category,
     filters.accountId,
     filters.search,
     revision,
     requestKey,
+    onUnauthorized,
   ]);
 
   const isCurrent = result?.key === requestKey;
+  const sameSession = result?.token === token;
   return {
-    snapshot: result?.snapshot ?? null,
+    snapshot: sameSession ? (result?.snapshot ?? null) : null,
     error: isCurrent ? (result?.error ?? null) : null,
     loading: !isCurrent,
   };

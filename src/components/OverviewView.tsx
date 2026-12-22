@@ -4,9 +4,20 @@ import {
   ReceiptText,
   Wallet,
 } from "lucide-react";
-import { CashFlowChart, CategoryChart } from "./FinanceCharts";
+import { Component, lazy, Suspense, type ReactNode } from "react";
 import { copy, formatMoney, formatPercent } from "../lib/format";
 import type { FinanceSummary, PublicModel } from "../lib/types";
+
+const CashFlowChart = lazy(() =>
+  import("./FinanceCharts").then((charts) => ({
+    default: charts.CashFlowChart,
+  })),
+);
+const CategoryChart = lazy(() =>
+  import("./FinanceCharts").then((charts) => ({
+    default: charts.CategoryChart,
+  })),
+);
 
 export function OverviewView({
   model,
@@ -64,11 +75,15 @@ export function OverviewView({
               {formatPercent(model, summary.savingsRatePct)}
             </span>
           </div>
-          <CashFlowChart model={model} data={summary.series} />
+          <ChartSlot model={model} className="chart-canvas">
+            <CashFlowChart model={model} data={summary.series} />
+          </ChartSlot>
         </section>
         <section className="panel chart-panel category-panel">
           <h2>{copy(model, "spendingByCategory")}</h2>
-          <CategoryChart model={model} data={summary.categories} />
+          <ChartSlot model={model} className="category-chart-wrap">
+            <CategoryChart model={model} data={summary.categories} />
+          </ChartSlot>
         </section>
       </div>
       <section className="panel account-panel">
@@ -92,6 +107,52 @@ export function OverviewView({
       </section>
     </div>
   );
+}
+
+function ChartSlot({
+  model,
+  className,
+  children,
+}: {
+  model: PublicModel;
+  className: string;
+  children: ReactNode;
+}) {
+  const statusClass = `${className} loading-state`;
+  return (
+    <ChartErrorBoundary
+      fallback={
+        <div className={statusClass} role="alert">
+          {copy(model, "loadError")}
+        </div>
+      }
+    >
+      <Suspense
+        fallback={
+          <div className={statusClass} role="status">
+            {copy(model, "loading")}
+          </div>
+        }
+      >
+        {children}
+      </Suspense>
+    </ChartErrorBoundary>
+  );
+}
+
+class ChartErrorBoundary extends Component<
+  { children: ReactNode; fallback: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
 }
 
 function MetricCard({

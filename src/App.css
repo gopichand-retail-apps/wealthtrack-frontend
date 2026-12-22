@@ -964,6 +964,126 @@
   white-space: nowrap;
   border: 0;
 }
+.sign-in-shell {
+  display: block;
+}
+.sign-in-main {
+  max-width: 460px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 24px 14px 40px;
+  display: grid;
+  align-content: center;
+  gap: 16px;
+}
+.sign-in-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sign-in-main .model-fallback-banner {
+  margin-bottom: 0;
+}
+.sign-in-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+.sign-in-card {
+  padding: 22px 20px;
+  display: grid;
+  gap: 10px;
+}
+.sign-in-card .section-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sign-in-card h1 {
+  margin: 0;
+  color: var(--ink);
+  font-family: "Roboto Variable", Georgia, serif;
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.15;
+}
+.sign-in-intro,
+.sign-in-boundary,
+.no-profiles-state p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.sign-in-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 6px;
+}
+.sign-in-form label {
+  display: grid;
+  gap: 5px;
+}
+.sign-in-form label > span {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+.sign-in-form select,
+.sign-in-form input {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  color: var(--ink);
+  background: var(--surface-soft);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  font-size: 12px;
+}
+.no-profiles-state {
+  display: grid;
+  gap: 12px;
+}
+.command-hint {
+  display: block;
+  padding: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.session-subject {
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+.sign-out-button {
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .finance-topbar {
+    height: auto;
+    min-height: 56px;
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+  .topbar-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .session-subject {
+    max-width: 140px;
+  }
+}
 @keyframes wealth-spin {
   to {
     transform: rotate(360deg);
